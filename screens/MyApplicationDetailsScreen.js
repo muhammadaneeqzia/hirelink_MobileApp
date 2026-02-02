@@ -1,0 +1,496 @@
+// MyApplicationDetailsScreen.js - View complete application details
+import React from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Platform,
+  Linking,
+  Alert,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { MaterialIcons } from '@expo/vector-icons';
+import { useTheme } from '../context/ThemeContext';
+
+export default function MyApplicationDetailsScreen({ navigation, route }) {
+  const { themeColors } = useTheme();
+  const { application } = route.params || {};
+
+  // Mock application data
+  const applicationData = application || {
+    id: '1',
+    jobTitle: 'Senior Software Engineer',
+    company: 'Tech Corp',
+    location: 'New York, NY',
+    status: 'pending',
+    appliedDate: '3 days ago',
+    coverLetter: `Dear Hiring Manager,
+
+I am writing to express my strong interest in the Senior Software Engineer position at Tech Corp. With over 5 years of experience in software development and a passion for building scalable applications, I believe I would be a great fit for your team.
+
+My experience with React, Node.js, and cloud technologies aligns perfectly with the requirements of this role. I am excited about the opportunity to contribute to Tech Corp's innovative projects.
+
+Thank you for considering my application.
+
+Best regards,
+John Doe`,
+    resume: {
+      name: 'John_Doe_Resume.pdf',
+      size: 245760,
+    },
+    portfolio: 'https://johndoe.dev',
+    linkedIn: 'https://linkedin.com/in/johndoe',
+    jobId: '1',
+  };
+
+  const getStatusColor = (status) => {
+    switch (status) {
+      case 'pending':
+        return themeColors.accent;
+      case 'reviewed':
+        return themeColors.primary;
+      case 'accepted':
+        return '#4CAF50';
+      case 'rejected':
+        return themeColors.error;
+      default:
+        return themeColors.textTertiary;
+    }
+  };
+
+  const getStatusText = (status) => {
+    switch (status) {
+      case 'pending':
+        return 'Pending Review';
+      case 'reviewed':
+        return 'Under Review';
+      case 'accepted':
+        return 'Accepted';
+      case 'rejected':
+        return 'Rejected';
+      default:
+        return status;
+    }
+  };
+
+  const handleViewJob = () => {
+    navigation.navigate('JobDetails', { job: { id: applicationData.jobId } });
+  };
+
+  const handleViewCompany = () => {
+    navigation.navigate('CompanyProfileView', { companyId: '1' });
+  };
+
+  const handleViewResume = () => {
+    // TODO: Open resume viewer
+    Alert.alert('Resume', 'Resume viewer will open here');
+  };
+
+  return (
+    <SafeAreaView
+      style={[styles.container, { backgroundColor: themeColors.background }]}
+      edges={['top']}
+    >
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => navigation.goBack()}
+        >
+          <MaterialIcons name="arrow-back" size={24} color={themeColors.text} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: themeColors.text }]}>
+          Application Details
+        </Text>
+        <View style={styles.placeholder} />
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Status Card */}
+        <View
+          style={[
+            styles.statusCard,
+            {
+              backgroundColor: getStatusColor(applicationData.status) + '20',
+              borderColor: getStatusColor(applicationData.status),
+            },
+          ]}
+        >
+          <View style={styles.statusHeader}>
+            <View
+              style={[
+                styles.statusBadge,
+                { backgroundColor: getStatusColor(applicationData.status) },
+              ]}
+            >
+              <Text style={[styles.statusText, { color: themeColors.textInverse }]}>
+                {getStatusText(applicationData.status)}
+              </Text>
+            </View>
+            <Text style={[styles.appliedDate, { color: themeColors.textSecondary }]}>
+              Applied {applicationData.appliedDate}
+            </Text>
+          </View>
+        </View>
+
+        {/* Job Info */}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: themeColors.backgroundSecondary,
+              borderColor: themeColors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: themeColors.text }]}>Job Position</Text>
+          <Text style={[styles.jobTitle, { color: themeColors.text }]}>
+            {applicationData.jobTitle}
+          </Text>
+          <TouchableOpacity
+            style={styles.companyRow}
+            onPress={handleViewCompany}
+            activeOpacity={0.7}
+          >
+            <View
+              style={[
+                styles.companyLogo,
+                { backgroundColor: themeColors.primary + '20' },
+              ]}
+            >
+              <Text style={[styles.companyLogoText, { color: themeColors.primary }]}>
+                {applicationData.company.charAt(0)}
+              </Text>
+            </View>
+            <View style={styles.companyInfo}>
+              <Text style={[styles.companyName, { color: themeColors.text }]}>
+                {applicationData.company}
+              </Text>
+              <Text style={[styles.viewCompanyText, { color: themeColors.primary }]}>
+                View Company →
+              </Text>
+            </View>
+          </TouchableOpacity>
+          <View style={styles.jobDetails}>
+            <View style={styles.jobDetailItem}>
+              <MaterialIcons name="location-on" size={16} color={themeColors.textSecondary} />
+              <Text style={[styles.jobDetailText, { color: themeColors.textSecondary }]}>
+                {applicationData.location}
+              </Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            style={[styles.viewJobButton, { borderColor: themeColors.primary }]}
+            onPress={handleViewJob}
+          >
+            <Text style={[styles.viewJobButtonText, { color: themeColors.primary }]}>
+              View Job Posting
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Cover Letter */}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: themeColors.backgroundSecondary,
+              borderColor: themeColors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: themeColors.text }]}>Cover Letter</Text>
+          <Text style={[styles.coverLetterText, { color: themeColors.text }]}>
+            {applicationData.coverLetter}
+          </Text>
+        </View>
+
+        {/* Resume */}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: themeColors.backgroundSecondary,
+              borderColor: themeColors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: themeColors.text }]}>Resume</Text>
+          <TouchableOpacity
+            style={styles.resumeButton}
+            onPress={handleViewResume}
+          >
+            <MaterialIcons name="description" size={24} color={themeColors.primary} />
+            <View style={styles.resumeInfo}>
+              <Text style={[styles.resumeName, { color: themeColors.text }]}>
+                {applicationData.resume.name}
+              </Text>
+              <Text style={[styles.resumeSize, { color: themeColors.textSecondary }]}>
+                {(applicationData.resume.size / 1024).toFixed(2)} KB
+              </Text>
+            </View>
+            <MaterialIcons name="chevron-right" size={24} color={themeColors.textSecondary} />
+          </TouchableOpacity>
+        </View>
+
+        {/* Additional Links */}
+        {(applicationData.portfolio || applicationData.linkedIn) && (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: themeColors.backgroundSecondary,
+                borderColor: themeColors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.cardTitle, { color: themeColors.text }]}>
+              Additional Information
+            </Text>
+            {applicationData.portfolio && (
+              <TouchableOpacity
+                style={styles.linkRow}
+                onPress={() => Linking.openURL(applicationData.portfolio)}
+              >
+                <MaterialIcons name="language" size={20} color={themeColors.primary} />
+                <Text style={[styles.linkText, { color: themeColors.primary }]}>
+                  {applicationData.portfolio}
+                </Text>
+              </TouchableOpacity>
+            )}
+            {applicationData.linkedIn && (
+              <TouchableOpacity
+                style={styles.linkRow}
+                onPress={() => Linking.openURL(applicationData.linkedIn)}
+              >
+                <MaterialIcons name="work" size={20} color={themeColors.primary} />
+                <Text style={[styles.linkText, { color: themeColors.primary }]}>
+                  {applicationData.linkedIn}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {/* Status Messages */}
+        {applicationData.status === 'accepted' && (
+          <View
+            style={[
+              styles.messageCard,
+              { backgroundColor: '#4CAF50' + '20', borderColor: '#4CAF50' },
+            ]}
+          >
+            <MaterialIcons name="check-circle" size={24} color="#4CAF50" />
+            <View style={styles.messageContent}>
+              <Text style={[styles.messageTitle, { color: '#4CAF50' }]}>
+                Congratulations!
+              </Text>
+              <Text style={[styles.messageText, { color: themeColors.text }]}>
+                Your application has been accepted. The company will contact you soon with next steps.
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {applicationData.status === 'rejected' && (
+          <View
+            style={[
+              styles.messageCard,
+              { backgroundColor: themeColors.error + '20', borderColor: themeColors.error },
+            ]}
+          >
+            <MaterialIcons name="cancel" size={24} color={themeColors.error} />
+            <View style={styles.messageContent}>
+              <Text style={[styles.messageTitle, { color: themeColors.error }]}>
+                Application Not Selected
+              </Text>
+              <Text style={[styles.messageText, { color: themeColors.text }]}>
+                Unfortunately, you were not selected for this position. Keep applying to other opportunities!
+              </Text>
+            </View>
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(0,0,0,0.05)',
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+  placeholder: {
+    width: 40,
+  },
+  scrollContent: {
+    paddingBottom: 40,
+  },
+  statusCard: {
+    marginHorizontal: 20,
+    marginTop: 20,
+    marginBottom: 16,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 2,
+  },
+  statusHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  statusBadge: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  statusText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  appliedDate: {
+    fontSize: 12,
+  },
+  card: {
+    marginHorizontal: 20,
+    marginBottom: 16,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 12,
+  },
+  jobTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    marginBottom: 12,
+  },
+  companyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    gap: 12,
+  },
+  companyLogo: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  companyLogoText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+  companyInfo: {
+    flex: 1,
+  },
+  companyName: {
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  viewCompanyText: {
+    fontSize: 14,
+  },
+  jobDetails: {
+    flexDirection: 'row',
+    marginBottom: 12,
+  },
+  jobDetailItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  jobDetailText: {
+    fontSize: 14,
+  },
+  viewJobButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  viewJobButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  coverLetterText: {
+    fontSize: 14,
+    lineHeight: 22,
+  },
+  resumeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  resumeInfo: {
+    flex: 1,
+  },
+  resumeName: {
+    fontSize: 14,
+    fontWeight: '500',
+    marginBottom: 4,
+  },
+  resumeSize: {
+    fontSize: 12,
+  },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    gap: 12,
+  },
+  linkText: {
+    fontSize: 14,
+    flex: 1,
+  },
+  messageCard: {
+    marginHorizontal: 20,
+    marginBottom: 16,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 12,
+  },
+  messageContent: {
+    flex: 1,
+  },
+  messageTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  messageText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+});
