@@ -1,5 +1,5 @@
 // ApplicantProfileScreen.js - Screen to view applicant's full profile
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,17 +8,160 @@ import {
   TouchableOpacity,
   Platform,
   Linking,
+  ActivityIndicator,
+  Image,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import { getUserProfile } from '../lib/users/users';
+import { getUserSkills } from '../lib/users/skills';
+import { getUserApplications } from '../lib/users/applications';
 
 export default function ApplicantProfileScreen({ navigation, route }) {
   const { themeColors } = useTheme();
+  const { showError } = useToast();
   const { applicantId } = route.params || {};
+  const [loading, setLoading] = useState(true);
+  const [profileData, setProfileData] = useState(null);
+  const [applications, setApplications] = useState([]);
+  const [stats, setStats] = useState({
+    totalApplications: 0,
+    accepted: 0,
+    pending: 0,
+    rejected: 0,
+  });
 
-  // Mock applicant profile data - replace with actual data from API
-  const profileData = {
+  useEffect(() => {
+    loadProfileData();
+  }, [applicantId]);
+
+  const loadProfileData = async () => {
+    try {
+      setLoading(true);
+      if (!applicantId) {
+        console.error('❌ [ApplicantProfile] No applicantId provided');
+        showError('Applicant ID not provided');
+        setLoading(false);
+        return;
+      }
+
+      console.log('🔍 [ApplicantProfile] Loading profile for applicantId:', applicantId);
+      console.log('🔍 [ApplicantProfile] ApplicantId type:', typeof applicantId);
+      console.log('🔍 [ApplicantProfile] ApplicantId length:', applicantId?.length);
+      console.log('🔍 [ApplicantProfile] Route params:', route.params);
+
+      // Validate applicant ID format (should be UUID - 36 characters with dashes)
+      if (typeof applicantId !== 'string' || applicantId.length < 30) {
+        console.error('❌ [ApplicantProfile] Invalid applicant ID format:', applicantId);
+        showError('Invalid applicant ID format');
+        setLoading(false);
+        return;
+      }
+
+      // Get user profile
+      const profileResult = await getUserProfile(applicantId);
+      console.log('📊 [ApplicantProfile] Profile result:', {
+        success: profileResult.success,
+        hasUser: !!profileResult.user,
+        error: profileResult.error,
+        userId: profileResult.user?.id,
+      });
+      
+      if (!profileResult.success) {
+        const errorMsg = profileResult.error || 'Failed to load profile';
+        console.error('❌ [ApplicantProfile] Profile load error:', errorMsg);
+        console.error('❌ [ApplicantProfile] Full error details:', profileResult);
+        showError(errorMsg);
+        setLoading(false);
+        return;
+      }
+
+      if (!profileResult.user) {
+        console.error('❌ [ApplicantProfile] No user data returned');
+        console.error('❌ [ApplicantProfile] Profile result:', profileResult);
+        console.error('❌ [ApplicantProfile] Applicant ID used:', applicantId);
+        
+        // Show more helpful error message
+        Alert.alert(
+          'Profile Not Found',
+          `The applicant profile with ID ${applicantId} was not found in the system. This may be due to:\n\n• The user account was deleted\n• Data inconsistency\n• Invalid applicant ID\n\nPlease contact support if this issue persists.`,
+          [
+            { text: 'OK', onPress: () => navigation.goBack() }
+          ]
+        );
+        setLoading(false);
+        return;
+      }
+
+      const user = profileResult.user;
+
+      // Get user skills
+      const skillsResult = await getUserSkills(applicantId);
+      const skills = skillsResult.success && skillsResult.skills 
+        ? skillsResult.skills.map(s => s.skill_name)
+        : [];
+
+      // Get user applications for stats
+      const applicationsResult = await getUserApplications(applicantId);
+      let applicationsData = [];
+      let applicationStats = {
+        totalApplications: 0,
+        accepted: 0,
+        pending: 0,
+        rejected: 0,
+      };
+
+      if (applicationsResult.success && applicationsResult.applications) {
+        applicationsData = applicationsResult.applications.slice(0, 5); // Show recent 5
+        applicationStats = {
+          totalApplications: applicationsResult.applications.length,
+          accepted: applicationsResult.applications.filter(a => a.status === 'accepted').length,
+          pending: applicationsResult.applications.filter(a => a.status === 'pending').length,
+          rejected: applicationsResult.applications.filter(a => a.status === 'rejected').length,
+        };
+      }
+
+      setApplications(applicationsData);
+      setStats(applicationStats);
+
+      // Map database data to profile format
+      const mappedData = {
+        id: user.id,
+        name: user.full_name || 'Applicant',
+        email: user.email || '',
+        phone: user.phone || '',
+        location: user.location || '',
+        currentPosition: '', // Not in database yet
+        company: '', // Not in database yet
+        experience: '', // Can be extracted from applications if needed
+        bio: user.about || '',
+        skills: skills,
+        education: [], // Not in database yet
+        experience: [], // Not in database yet
+        certifications: [], // Not in database yet
+        languages: [], // Not in database yet
+        availability: 'Available', // Default
+        profileImage: user.profileImg_Url,
+        cvUrl: user.cv_Url,
+        userType: user.user_type,
+        website: user.website,
+        industry: user.industry,
+      };
+
+      setProfileData(mappedData);
+    } catch (error) {
+      console.error('Load profile data error:', error);
+      showError('Failed to load profile');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Fallback mock data
+  const fallbackData = {
     id: applicantId || '1',
     name: 'John Doe',
     email: 'john.doe@example.com',
@@ -74,12 +217,62 @@ export default function ApplicantProfileScreen({ navigation, route }) {
   };
 
   const handleContact = (type) => {
+    if (!profileData) return;
+    
     if (type === 'email') {
-      Linking.openURL(`mailto:${profileData.email}`);
+      if (profileData.email) {
+        Linking.openURL(`mailto:${profileData.email}`);
+      } else {
+        showError('Email not available');
+      }
     } else if (type === 'phone') {
-      Linking.openURL(`tel:${profileData.phone}`);
+      if (profileData.phone) {
+        Linking.openURL(`tel:${profileData.phone}`);
+      } else {
+        showError('Phone number not available');
+      }
     }
   };
+
+  if (loading) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={themeColors.primary} />
+          <Text style={[styles.loadingText, { color: themeColors.textSecondary }]}>
+            Loading profile...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!profileData) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.emptyContainer}>
+          <MaterialIcons name="person" size={64} color={themeColors.textTertiary} />
+          <Text style={[styles.emptyText, { color: themeColors.textSecondary }]}>
+            Profile not found
+          </Text>
+          <TouchableOpacity
+            style={[styles.backButton, { backgroundColor: themeColors.primary }]}
+            onPress={() => navigation.goBack()}
+          >
+            <Text style={[styles.backButtonText, { color: themeColors.textInverse }]}>
+              Go Back
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView
@@ -121,62 +314,233 @@ export default function ApplicantProfileScreen({ navigation, route }) {
                 { backgroundColor: themeColors.primary + '20' },
               ]}
             >
-              <Text style={[styles.avatarText, { color: themeColors.primary }]}>
-                {profileData.name.charAt(0).toUpperCase()}
-              </Text>
+              {profileData.profileImage ? (
+                <Image
+                  source={{ uri: profileData.profileImage }}
+                  style={styles.avatarImage}
+                />
+              ) : (
+                <Text style={[styles.avatarText, { color: themeColors.primary }]}>
+                  {(profileData.name || 'A').charAt(0).toUpperCase()}
+                </Text>
+              )}
             </View>
             <View style={styles.profileInfo}>
               <Text style={[styles.profileName, { color: themeColors.text }]}>
                 {profileData.name}
               </Text>
-              <Text style={[styles.profilePosition, { color: themeColors.textSecondary }]}>
-                {profileData.currentPosition} at {profileData.company}
-              </Text>
-              <View style={styles.locationRow}>
-                <MaterialIcons
-                  name="location-on"
-                  size={16}
-                  color={themeColors.textTertiary}
-                />
-                <Text style={[styles.locationText, { color: themeColors.textTertiary }]}>
-                  {profileData.location}
+              {(profileData.currentPosition || profileData.company) && (
+                <Text style={[styles.profilePosition, { color: themeColors.textSecondary }]}>
+                  {profileData.currentPosition} {profileData.company ? `at ${profileData.company}` : ''}
                 </Text>
-              </View>
+              )}
+              {profileData.location && (
+                <View style={styles.locationRow}>
+                  <MaterialIcons
+                    name="location-on"
+                    size={16}
+                    color={themeColors.textTertiary}
+                  />
+                  <Text style={[styles.locationText, { color: themeColors.textTertiary }]}>
+                    {profileData.location}
+                  </Text>
+                </View>
+              )}
             </View>
           </View>
 
+          {/* Application Stats */}
+          {stats.totalApplications > 0 && (
+            <View style={styles.statsContainer}>
+              <View style={styles.statItem}>
+                <Text style={[styles.statNumber, { color: themeColors.primary }]}>
+                  {stats.totalApplications}
+                </Text>
+                <Text style={[styles.statLabel, { color: themeColors.textSecondary }]}>
+                  Applications
+                </Text>
+              </View>
+              <View style={[styles.statDivider, { backgroundColor: themeColors.border }]} />
+              <View style={styles.statItem}>
+                <Text style={[styles.statNumber, { color: '#4CAF50' }]}>
+                  {stats.accepted}
+                </Text>
+                <Text style={[styles.statLabel, { color: themeColors.textSecondary }]}>
+                  Accepted
+                </Text>
+              </View>
+              <View style={[styles.statDivider, { backgroundColor: themeColors.border }]} />
+              <View style={styles.statItem}>
+                <Text style={[styles.statNumber, { color: themeColors.accent }]}>
+                  {stats.pending}
+                </Text>
+                <Text style={[styles.statLabel, { color: themeColors.textSecondary }]}>
+                  Pending
+                </Text>
+              </View>
+            </View>
+          )}
+
           {/* Contact Buttons */}
           <View style={styles.contactButtons}>
-            <TouchableOpacity
-              style={[
-                styles.contactButton,
-                { backgroundColor: themeColors.primary },
-              ]}
-              onPress={() => handleContact('email')}
-            >
-              <MaterialIcons name="email" size={20} color={themeColors.textInverse} />
-              <Text style={[styles.contactButtonText, { color: themeColors.textInverse }]}>
-                Email
+            {profileData.email && (
+              <TouchableOpacity
+                style={[
+                  styles.contactButton,
+                  { backgroundColor: themeColors.primary },
+                ]}
+                onPress={() => handleContact('email')}
+              >
+                <MaterialIcons name="email" size={20} color={themeColors.textInverse} />
+                <Text style={[styles.contactButtonText, { color: themeColors.textInverse }]}>
+                  Email
+                </Text>
+              </TouchableOpacity>
+            )}
+            {profileData.phone && (
+              <TouchableOpacity
+                style={[
+                  styles.contactButton,
+                  {
+                    backgroundColor: themeColors.backgroundSecondary,
+                    borderColor: themeColors.border,
+                    borderWidth: 1,
+                  },
+                ]}
+                onPress={() => handleContact('phone')}
+              >
+                <MaterialIcons name="phone" size={20} color={themeColors.primary} />
+                <Text style={[styles.contactButtonText, { color: themeColors.primary }]}>
+                  Call
+                </Text>
+              </TouchableOpacity>
+            )}
+            {profileData.website && (
+              <TouchableOpacity
+                style={[
+                  styles.contactButton,
+                  {
+                    backgroundColor: themeColors.backgroundSecondary,
+                    borderColor: themeColors.border,
+                    borderWidth: 1,
+                  },
+                ]}
+                onPress={() => Linking.openURL(profileData.website)}
+              >
+                <MaterialIcons name="language" size={20} color={themeColors.primary} />
+                <Text style={[styles.contactButtonText, { color: themeColors.primary }]}>
+                  Website
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+
+        {/* Recent Applications */}
+        {applications.length > 0 && (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: themeColors.backgroundSecondary,
+                borderColor: themeColors.border,
+              },
+            ]}
+          >
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+                Recent Applications
               </Text>
-            </TouchableOpacity>
+              <Text style={[styles.viewAllText, { color: themeColors.primary }]}>
+                {stats.totalApplications} total
+              </Text>
+            </View>
+            {applications.map((app, index) => {
+              const post = app.posts || {};
+              const getStatusColor = (status) => {
+                switch (status) {
+                  case 'accepted': return '#4CAF50';
+                  case 'rejected': return themeColors.error;
+                  case 'reviewed': return themeColors.primary;
+                  default: return themeColors.accent;
+                }
+              };
+              return (
+                <TouchableOpacity
+                  key={app.id}
+                  style={[
+                    styles.applicationItem,
+                    index < applications.length - 1 && {
+                      borderBottomWidth: 1,
+                      borderBottomColor: themeColors.border,
+                      paddingBottom: 12,
+                      marginBottom: 12,
+                    },
+                  ]}
+                >
+                  <View style={styles.applicationItemContent}>
+                    <Text style={[styles.applicationJobTitle, { color: themeColors.text }]}>
+                      {post.job_title || post.title || 'Job Title'}
+                    </Text>
+                    <Text style={[styles.applicationCompany, { color: themeColors.textSecondary }]}>
+                      {post.users?.full_name || 'Company'}
+                    </Text>
+                    <View style={styles.applicationFooter}>
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          { backgroundColor: getStatusColor(app.status) + '20' },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.statusDot,
+                            { backgroundColor: getStatusColor(app.status) },
+                          ]}
+                        />
+                        <Text
+                          style={[
+                            styles.statusText,
+                            { color: getStatusColor(app.status) },
+                          ]}
+                        >
+                          {app.status.charAt(0).toUpperCase() + app.status.slice(1)}
+                        </Text>
+                      </View>
+                      <Text style={[styles.applicationDate, { color: themeColors.textTertiary }]}>
+                        {new Date(app.created_at).toLocaleDateString()}
+                      </Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
+        {/* Resume/CV */}
+        {profileData.cvUrl && (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: themeColors.backgroundSecondary,
+                borderColor: themeColors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.sectionTitle, { color: themeColors.text }]}>Resume/CV</Text>
             <TouchableOpacity
-              style={[
-                styles.contactButton,
-                {
-                  backgroundColor: themeColors.backgroundSecondary,
-                  borderColor: themeColors.border,
-                  borderWidth: 1,
-                },
-              ]}
-              onPress={() => handleContact('phone')}
+              style={[styles.resumeButton, { backgroundColor: themeColors.primary }]}
+              onPress={() => Linking.openURL(profileData.cvUrl)}
             >
-              <MaterialIcons name="phone" size={20} color={themeColors.primary} />
-              <Text style={[styles.contactButtonText, { color: themeColors.primary }]}>
-                Call
+              <MaterialIcons name="description" size={20} color={themeColors.textInverse} />
+              <Text style={[styles.resumeButtonText, { color: themeColors.textInverse }]}>
+                View Resume
               </Text>
             </TouchableOpacity>
           </View>
-        </View>
+        )}
 
         {/* Bio */}
         {profileData.bio && (
@@ -583,6 +947,135 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   availabilityText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  statsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    marginTop: 16,
+    marginBottom: 16,
+    paddingVertical: 16,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: 'rgba(0,0,0,0.05)',
+  },
+  statItem: {
+    alignItems: 'center',
+    flex: 1,
+  },
+  statNumber: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginBottom: 4,
+  },
+  statLabel: {
+    fontSize: 12,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  statDivider: {
+    width: 1,
+    height: 40,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  viewAllText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  applicationItem: {
+    marginBottom: 8,
+  },
+  applicationItemContent: {
+    flex: 1,
+  },
+  applicationJobTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  applicationCompany: {
+    fontSize: 14,
+    marginBottom: 8,
+  },
+  applicationFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    gap: 6,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  statusText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  applicationDate: {
+    fontSize: 12,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
+  },
+  emptyContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 40,
+    paddingVertical: 80,
+  },
+  emptyText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    marginTop: 16,
+    marginBottom: 24,
+  },
+  backButton: {
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  backButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  avatarImage: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+  },
+  resumeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 12,
+    gap: 8,
+  },
+  resumeButtonText: {
     fontSize: 16,
     fontWeight: '600',
   },

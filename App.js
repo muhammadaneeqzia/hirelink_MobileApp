@@ -31,6 +31,8 @@ import CompanyAnalyticsScreen from './screens/CompanyAnalyticsScreen';
 import CompanySettingsScreen from './screens/CompanySettingsScreen';
 import TeamManagementScreen from './screens/TeamManagementScreen';
 import CompanyReviewsScreen from './screens/CompanyReviewsScreen';
+import RecentActivityScreen from './screens/RecentActivityScreen';
+import NotificationsScreen from './screens/NotificationsScreen';
 import JobSeekerHomeScreen from './screens/JobSeekerHomeScreen';
 import JobSeekerProfileScreen from './screens/JobSeekerProfileScreen';
 import JobsScreen from './screens/JobsScreen';
@@ -593,6 +595,22 @@ function AppNavigator() {
         <Stack.Screen 
           name="About" 
           component={AboutScreen}
+          options={{
+            headerShown: false,
+          }}
+        />
+        {/* Recent Activity screen */}
+        <Stack.Screen 
+          name="RecentActivity" 
+          component={RecentActivityScreen}
+          options={{
+            headerShown: false,
+          }}
+        />
+        {/* Notifications screen */}
+        <Stack.Screen 
+          name="Notifications" 
+          component={NotificationsScreen}
           options={{
             headerShown: false,
           }}

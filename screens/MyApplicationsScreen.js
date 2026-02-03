@@ -1,5 +1,5 @@
 // MyApplicationsScreen.js - My applications screen for job seekers
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,10 +8,29 @@ import {
   TouchableOpacity,
   Platform,
   RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import { getUserApplications } from '../lib/users/applications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// Helper function to format time
+const formatTime = (dateString) => {
+  if (!dateString) return 'Recently';
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffInSeconds = Math.floor((now - date) / 1000);
+
+  if (diffInSeconds < 60) return 'Just now';
+  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+  if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`;
+  if (diffInSeconds < 2592000) return `${Math.floor(diffInSeconds / 604800)}w ago`;
+  return date.toLocaleDateString();
+};
 
 // Application Card Component
 const ApplicationCard = ({ application, onPress, colors }) => {
@@ -133,59 +152,89 @@ const ApplicationCard = ({ application, onPress, colors }) => {
 
 export default function MyApplicationsScreen({ navigation }) {
   const { themeColors } = useTheme();
+  const { showError } = useToast();
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all'); // 'all', 'pending', 'reviewed', 'accepted', 'rejected'
+  const [applications, setApplications] = useState([]);
 
-  // Mock data
-  const [applications] = useState([
-    {
-      id: '1',
-      jobTitle: 'Senior Software Engineer',
-      company: 'Tech Corp',
-      location: 'New York, NY',
-      status: 'pending',
-      appliedDate: '3 days ago',
-    },
-    {
-      id: '2',
-      jobTitle: 'Product Manager',
-      company: 'StartupXYZ',
-      location: 'San Francisco, CA',
-      status: 'reviewed',
-      appliedDate: '1 week ago',
-    },
-    {
-      id: '3',
-      jobTitle: 'UX Designer',
-      company: 'Design Studio',
-      location: 'Remote',
-      status: 'accepted',
-      appliedDate: '2 weeks ago',
-    },
-    {
-      id: '4',
-      jobTitle: 'Frontend Developer',
-      company: 'Web Agency',
-      location: 'Los Angeles, CA',
-      status: 'rejected',
-      appliedDate: '1 week ago',
-    },
-  ]);
+  // Load applications on mount
+  useEffect(() => {
+    loadApplications();
+  }, []);
 
-  const filteredApplications =
-    filter === 'all'
-      ? applications
-      : applications.filter((app) => app.status === filter);
+  // Reload when screen comes into focus
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadApplications();
+    });
+    return unsubscribe;
+  }, [navigation]);
 
-  const handleRefresh = () => {
+  // Reload when filter changes
+  useEffect(() => {
+    loadApplications();
+  }, [filter]);
+
+  const loadApplications = async () => {
+    try {
+      setLoading(true);
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) {
+        showError('User not found. Please login again.');
+        setLoading(false);
+        return;
+      }
+
+      // Get applications with optional status filter
+      const statusFilter = filter === 'all' ? null : filter;
+      const result = await getUserApplications(userId, statusFilter);
+
+      if (result.success && result.applications) {
+        // Map applications to display format
+        const mappedApplications = result.applications.map((app) => {
+          const post = app.posts;
+          return {
+            id: app.id,
+            jobPostId: app.job_post_id,
+            jobTitle: post?.job_title || post?.title || 'Job Title',
+            company: post?.users?.full_name || 'Company',
+            location: post?.job_location || 'Location not specified',
+            status: app.status || 'pending',
+            appliedDate: formatTime(app.created_at),
+            coverLetter: app.cover_letter,
+            resumeUrl: app.resume_url,
+            experience: app.experience,
+            application: app, // Keep full application data
+          };
+        });
+
+        setApplications(mappedApplications);
+      } else {
+        showError(result.error || 'Failed to load applications');
+        setApplications([]);
+      }
+    } catch (error) {
+      console.error('Load applications error:', error);
+      showError('Failed to load applications');
+      setApplications([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => {
-      setRefreshing(false);
-    }, 1000);
+    await loadApplications();
+    setRefreshing(false);
   };
 
   const handleApplicationPress = (application) => {
-    navigation.navigate('MyApplicationDetails', { application });
+    // Navigate to application details
+    navigation.navigate('MyApplicationDetails', { 
+      applicationId: application.id,
+      application: application 
+    });
   };
 
   const filterOptions = [
@@ -266,14 +315,22 @@ export default function MyApplicationsScreen({ navigation }) {
         </ScrollView>
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
-        }
-      >
-        {filteredApplications.length === 0 ? (
+      {loading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={themeColors.primary} />
+          <Text style={[styles.loadingText, { color: themeColors.textSecondary }]}>
+            Loading applications...
+          </Text>
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+          }
+        >
+          {applications.length === 0 ? (
           <View style={styles.emptyContainer}>
             <MaterialIcons
               name="description"
@@ -300,18 +357,19 @@ export default function MyApplicationsScreen({ navigation }) {
             )}
           </View>
         ) : (
-          <View style={styles.applicationsContainer}>
-            {filteredApplications.map((application) => (
-              <ApplicationCard
-                key={application.id}
-                application={application}
-                onPress={() => handleApplicationPress(application)}
-                colors={themeColors}
-              />
-            ))}
-          </View>
-        )}
-      </ScrollView>
+            <View style={styles.applicationsContainer}>
+              {applications.map((application) => (
+                <ApplicationCard
+                  key={application.id}
+                  application={application}
+                  onPress={() => handleApplicationPress(application)}
+                  colors={themeColors}
+                />
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
@@ -468,5 +526,15 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     fontWeight: '500',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
   },
 });

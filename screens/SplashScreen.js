@@ -9,6 +9,7 @@ import {
   Easing,
 } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
+import { checkSession } from '../lib/auth/session';
 
 const { width, height } = Dimensions.get('window');
 
@@ -126,12 +127,29 @@ export default function SplashScreen({ navigation }) {
       }),
     ]).start();
 
-    // Navigate to onboarding after splash screen duration
-    const timer = setTimeout(() => {
-      navigation.replace('Onboarding');
-    }, 3000);
+    // Check for existing session and navigate accordingly
+    const checkAndNavigate = async () => {
+      try {
+        const sessionResult = await checkSession();
+        
+        // Wait for minimum splash duration (2 seconds)
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        
+        if (sessionResult.success && sessionResult.isAuthenticated) {
+          // User is logged in, navigate to Root (main app)
+          navigation.replace('Root');
+        } else {
+          // No valid session, navigate to onboarding
+          navigation.replace('Onboarding');
+        }
+      } catch (error) {
+        console.error('Session check error:', error);
+        // On error, navigate to onboarding
+        navigation.replace('Onboarding');
+      }
+    };
 
-    return () => clearTimeout(timer);
+    checkAndNavigate();
   }, [navigation]);
 
   // Generate bubbles

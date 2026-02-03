@@ -313,3 +313,148 @@ CREATE TRIGGER update_applications_updated_at
   BEFORE UPDATE ON applications 
   FOR EACH ROW 
   EXECUTE FUNCTION update_updated_at_column();
+
+-- Notifications table - Stores notifications for users
+CREATE TABLE IF NOT EXISTS notifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT CHECK (type IN ('application', 'application_status', 'message', 'job_update', 'system')) NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  related_id UUID, -- ID of related entity (e.g., application_id, post_id)
+  related_type TEXT, -- Type of related entity ('application', 'post', etc.)
+  is_read BOOLEAN DEFAULT FALSE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Enable Row Level Security for notifications
+ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
+
+-- Policy: Users can view their own notifications
+CREATE POLICY "Users can view own notifications" ON notifications
+  FOR SELECT USING (auth.uid() = user_id);
+
+-- Policy: Users can update their own notifications (mark as read)
+CREATE POLICY "Users can update own notifications" ON notifications
+  FOR UPDATE USING (auth.uid() = user_id);
+
+-- Policy: System can insert notifications
+CREATE POLICY "System can insert notifications" ON notifications
+  FOR INSERT WITH CHECK (true);
+
+-- Create indexes for notifications
+CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_is_read ON notifications(is_read);
+CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON notifications(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_type ON notifications(type);
+
+-- Enable realtime for notifications
+ALTER PUBLICATION supabase_realtime ADD TABLE notifications;
+
+-- Function to create notification when application is created
+CREATE OR REPLACE FUNCTION create_application_notification()
+RETURNS TRIGGER AS $$
+DECLARE
+  job_owner_id UUID;
+  job_title TEXT;
+  applicant_name TEXT;
+BEGIN
+  -- Get job post owner and title
+  SELECT p.user_id, COALESCE(p.job_title, p.title) INTO job_owner_id, job_title
+  FROM posts p
+  WHERE p.id = NEW.job_post_id;
+  
+  -- Get applicant name
+  SELECT full_name INTO applicant_name
+  FROM users
+  WHERE id = NEW.applicant_id;
+  
+  -- Create notification for job owner
+  INSERT INTO notifications (user_id, type, title, message, related_id, related_type)
+  VALUES (
+    job_owner_id,
+    'application',
+    'New Application Received',
+    COALESCE(applicant_name, 'A job seeker') || ' applied for ' || COALESCE(job_title, 'your job posting'),
+    NEW.id,
+    'application'
+  );
+  
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Trigger to create notification on application insert
+CREATE TRIGGER on_application_created
+  AFTER INSERT ON applications
+  FOR EACH ROW
+  EXECUTE FUNCTION create_application_notification();
+
+-- Function to create notification when application status is updated
+CREATE OR REPLACE FUNCTION create_application_status_notification()
+RETURNS TRIGGER AS $$
+DECLARE
+  job_owner_id UUID;
+  job_title TEXT;
+  applicant_id UUID;
+BEGIN
+  -- Only create notification if status changed and is not pending
+  IF NEW.status != OLD.status AND NEW.status != 'pending' THEN
+    -- Get job post owner and title
+    SELECT p.user_id, COALESCE(p.job_title, p.title) INTO job_owner_id, job_title
+    FROM posts p
+    WHERE p.id = NEW.job_post_id;
+    
+    -- Get applicant ID
+    applicant_id := NEW.applicant_id;
+    
+    -- Create notification for applicant
+    INSERT INTO notifications (user_id, type, title, message, related_id, related_type)
+    VALUES (
+      applicant_id,
+      'application_status',
+      'Application ' || INITCAP(NEW.status),
+      'Your application for ' || COALESCE(job_title, 'a job') || ' has been ' || NEW.status,
+      NEW.id,
+      'application'
+    );
+  END IF;
+  
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Trigger to create notification on application status update
+CREATE TRIGGER on_application_status_updated
+  AFTER UPDATE ON applications
+  FOR EACH ROW
+  EXECUTE FUNCTION create_application_status_notification();
+
+-- Saved Jobs table - Stores jobs saved by job seekers
+CREATE TABLE IF NOT EXISTS saved_jobs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  job_post_id UUID NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  CONSTRAINT unique_saved_job UNIQUE (user_id, job_post_id) -- User can only save a job once
+);
+
+-- Enable Row Level Security for saved_jobs
+ALTER TABLE saved_jobs ENABLE ROW LEVEL SECURITY;
+
+-- Policy: Users can view their own saved jobs
+CREATE POLICY "Users can view own saved jobs" ON saved_jobs
+  FOR SELECT USING (auth.uid() = user_id);
+
+-- Policy: Users can insert their own saved jobs
+CREATE POLICY "Users can insert own saved jobs" ON saved_jobs
+  FOR INSERT WITH CHECK (auth.uid() = user_id);
+
+-- Policy: Users can delete their own saved jobs
+CREATE POLICY "Users can delete own saved jobs" ON saved_jobs
+  FOR DELETE USING (auth.uid() = user_id);
+
+-- Create indexes for saved_jobs
+CREATE INDEX IF NOT EXISTS idx_saved_jobs_user_id ON saved_jobs(user_id);
+CREATE INDEX IF NOT EXISTS idx_saved_jobs_job_post_id ON saved_jobs(job_post_id);
+CREATE INDEX IF NOT EXISTS idx_saved_jobs_created_at ON saved_jobs(created_at DESC);

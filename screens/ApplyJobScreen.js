@@ -1,5 +1,5 @@
 // ApplyJobScreen.js - Apply for job screen
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,57 +9,250 @@ import {
   Platform,
   TextInput,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import * as DocumentPicker from 'expo-document-picker';
+import { createApplication, checkApplicationExists } from '../lib/users/applications';
+import { getPostById } from '../lib/users/posts';
+import { getUserProfile } from '../lib/users/users';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function ApplyJobScreen({ navigation, route }) {
   const { themeColors } = useTheme();
-  const { job } = route.params || {};
-
+  const { showSuccess, showError } = useToast();
+  const { jobId, job: routeJob } = route.params || {};
+  const [loading, setLoading] = useState(true);
+  const [jobData, setJobData] = useState(null);
   const [coverLetter, setCoverLetter] = useState('');
   const [resume, setResume] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hasApplied, setHasApplied] = useState(false);
+
+  // Load job data and user CV on mount
+  useEffect(() => {
+    loadJobData();
+    loadUserCV();
+  }, []);
+
+  const loadUserCV = async () => {
+    try {
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) return;
+
+      const profileResult = await getUserProfile(userId);
+      if (profileResult.success && profileResult.user && profileResult.user.cv_Url) {
+        // Auto-load user's CV from profile
+        setResume({
+          name: 'Profile CV',
+          size: 0,
+          uri: profileResult.user.cv_Url,
+          mimeType: 'application/pdf',
+          fromProfile: true, // Flag to indicate it's from profile
+        });
+      }
+    } catch (error) {
+      console.error('Load user CV error:', error);
+    }
+  };
+
+  const loadJobData = async () => {
+    try {
+      setLoading(true);
+      
+      // If job data is passed directly, use it
+      if (routeJob && !jobId) {
+        setJobData(routeJob);
+        setLoading(false);
+        return;
+      }
+
+      // Otherwise, fetch from database
+      if (jobId) {
+        const result = await getPostById(jobId);
+        if (result.success && result.post) {
+          setJobData(result.post);
+          
+          // Check if user has already applied
+          const userId = await AsyncStorage.getItem('userId');
+          if (userId) {
+            const checkResult = await checkApplicationExists(userId, jobId);
+            if (checkResult.success && checkResult.hasApplied) {
+              setHasApplied(true);
+              Alert.alert(
+                'Already Applied',
+                'You have already applied for this job.',
+                [
+                  {
+                    text: 'OK',
+                    onPress: () => navigation.goBack(),
+                  },
+                ]
+              );
+            }
+          }
+        } else {
+          showError(result.error || 'Failed to load job details');
+        }
+      }
+    } catch (error) {
+      console.error('Load job data error:', error);
+      showError('Failed to load job details');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handlePickResume = async () => {
-    // TODO: Implement document picker
-    // For now, using mock data
-    setResume({
-      name: 'Resume.pdf',
-      size: 245760,
-      uri: 'file://resume.pdf',
-    });
-    Alert.alert('Resume Selected', 'Resume uploaded successfully');
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: 'application/pdf',
+        copyToCacheDirectory: true,
+      });
+
+      if (!result.canceled && result.assets && result.assets[0]) {
+        const file = result.assets[0];
+        setResume({
+          name: file.name,
+          size: file.size,
+          uri: file.uri,
+          mimeType: file.mimeType,
+        });
+        showSuccess('Resume selected successfully');
+      }
+    } catch (error) {
+      console.error('Document picker error:', error);
+      showError('Failed to pick resume');
+    }
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!coverLetter.trim()) {
-      Alert.alert('Required', 'Please write a cover letter');
+      showError('Please write a cover letter');
       return;
     }
 
-    if (!resume) {
-      Alert.alert('Required', 'Please upload your resume');
+    if (hasApplied) {
+      showError('You have already applied for this job');
       return;
     }
 
-    setIsSubmitting(true);
-    // TODO: Submit application
-    setTimeout(() => {
+    try {
+      setIsSubmitting(true);
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) {
+        showError('User not found. Please login again.');
+        return;
+      }
+
+      if (!jobId && !jobData?.id) {
+        showError('Job information not found');
+        return;
+      }
+
+      const postId = jobId || jobData.id;
+
+      // Check again if user has applied
+      const checkResult = await checkApplicationExists(userId, postId);
+      if (checkResult.success && checkResult.hasApplied) {
+        showError('You have already applied for this job');
+        setIsSubmitting(false);
+        return;
+      }
+
+      // Get user profile for experience
+      const profileResult = await getUserProfile(userId);
+      const experience = profileResult.success ? profileResult.user?.about || null : null;
+
+      // Use resume URL - if from profile, use cv_Url, otherwise use uploaded resume URI
+      let resumeUrl = null;
+      if (resume) {
+        if (resume.fromProfile) {
+          // Use profile CV URL
+          resumeUrl = profileResult.user?.cv_Url || null;
+        } else {
+          // TODO: Upload resume to storage bucket and get URL
+          // For now, using the local URI (will need to upload to storage)
+          resumeUrl = resume.uri || null;
+        }
+      } else {
+        // Fallback to profile CV if no resume selected
+        resumeUrl = profileResult.user?.cv_Url || null;
+      }
+
+      const result = await createApplication(userId, postId, {
+        cover_letter: coverLetter.trim(),
+        resume_url: resumeUrl,
+        experience: experience,
+      });
+
+      if (result.success) {
+        showSuccess('Application submitted successfully!');
+        setTimeout(() => {
+          navigation.goBack();
+        }, 1500);
+      } else {
+        if (result.error?.includes('unique') || result.error?.includes('already')) {
+          showError('You have already applied for this job');
+        } else {
+          showError(result.error || 'Failed to submit application');
+        }
+      }
+    } catch (error) {
+      console.error('Submit application error:', error);
+      showError('Failed to submit application. Please try again.');
+    } finally {
       setIsSubmitting(false);
-      Alert.alert(
-        'Success',
-        'Your application has been submitted successfully!',
-        [
-          {
-            text: 'OK',
-            onPress: () => navigation.goBack(),
-          },
-        ]
-      );
-    }, 1500);
+    }
   };
+
+  if (loading) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={themeColors.primary} />
+          <Text style={[styles.loadingText, { color: themeColors.textSecondary }]}>
+            Loading...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!jobData) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.emptyContainer}>
+          <MaterialIcons name="work-outline" size={64} color={themeColors.textTertiary} />
+          <Text style={[styles.emptyText, { color: themeColors.textSecondary }]}>
+            Job not found
+          </Text>
+          <TouchableOpacity
+            style={[styles.backButton, { backgroundColor: themeColors.primary }]}
+            onPress={() => navigation.goBack()}
+          >
+            <Text style={[styles.backButtonText, { color: themeColors.textInverse }]}>
+              Go Back
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const jobTitle = jobData.job_title || jobData.title || 'Job Title';
+  const companyName = jobData.users?.full_name || 'Company';
+  const jobLocation = jobData.job_location || 'Location not specified';
+  const jobSalary = jobData.job_salary || 'Salary not specified';
 
   return (
     <SafeAreaView
@@ -95,22 +288,22 @@ export default function ApplyJobScreen({ navigation, route }) {
           ]}
         >
           <Text style={[styles.jobTitle, { color: themeColors.text }]}>
-            {job?.title || 'Job Title'}
+            {jobTitle}
           </Text>
           <Text style={[styles.companyName, { color: themeColors.textSecondary }]}>
-            {job?.company || 'Company Name'}
+            {companyName}
           </Text>
           <View style={styles.jobDetails}>
             <View style={styles.jobDetailItem}>
               <MaterialIcons name="location-on" size={16} color={themeColors.textSecondary} />
               <Text style={[styles.jobDetailText, { color: themeColors.textSecondary }]}>
-                {job?.location || 'Location'}
+                {jobLocation}
               </Text>
             </View>
             <View style={styles.jobDetailItem}>
-              <MaterialIcons name="schedule" size={16} color={themeColors.textSecondary} />
+              <MaterialIcons name="attach-money" size={16} color={themeColors.textSecondary} />
               <Text style={[styles.jobDetailText, { color: themeColors.textSecondary }]}>
-                {job?.type || 'Full-time'}
+                {jobSalary}
               </Text>
             </View>
           </View>
@@ -136,10 +329,15 @@ export default function ApplyJobScreen({ navigation, route }) {
             placeholder="Write your cover letter here..."
             placeholderTextColor={themeColors.textTertiary}
             value={coverLetter}
-            onChangeText={setCoverLetter}
+            onChangeText={(text) => {
+              if (text.length <= 2000) {
+                setCoverLetter(text);
+              }
+            }}
             multiline
             numberOfLines={8}
             textAlignVertical="top"
+            maxLength={2000}
           />
           <Text style={[styles.charCount, { color: themeColors.textTertiary }]}>
             {coverLetter.length}/2000 characters
@@ -149,10 +347,12 @@ export default function ApplyJobScreen({ navigation, route }) {
         {/* Resume Upload */}
         <View style={styles.section}>
           <Text style={[styles.label, { color: themeColors.text }]}>
-            Resume <Text style={{ color: themeColors.error }}>*</Text>
+            Resume
           </Text>
           <Text style={[styles.labelHint, { color: themeColors.textTertiary }]}>
-            Upload your resume (PDF format)
+            {resume?.fromProfile 
+              ? 'Using your profile CV. You can upload a different resume if needed.'
+              : 'Upload your resume (PDF format) or use your profile CV'}
           </Text>
           <TouchableOpacity
             style={[
@@ -172,9 +372,15 @@ export default function ApplyJobScreen({ navigation, route }) {
                   <Text style={[styles.uploadFileName, { color: themeColors.text }]}>
                     {resume.name}
                   </Text>
-                  <Text style={[styles.uploadFileSize, { color: themeColors.textSecondary }]}>
-                    {(resume.size / 1024).toFixed(2)} KB
-                  </Text>
+                  {resume.fromProfile ? (
+                    <Text style={[styles.uploadFileSize, { color: themeColors.primary }]}>
+                      From Profile
+                    </Text>
+                  ) : (
+                    <Text style={[styles.uploadFileSize, { color: themeColors.textSecondary }]}>
+                      {resume.size > 0 ? `${(resume.size / 1024).toFixed(2)} KB` : 'Uploaded'}
+                    </Text>
+                  )}
                 </View>
                 <TouchableOpacity
                   onPress={() => setResume(null)}
@@ -218,9 +424,12 @@ export default function ApplyJobScreen({ navigation, route }) {
           disabled={isSubmitting}
         >
           {isSubmitting ? (
-            <Text style={[styles.submitButtonText, { color: themeColors.textInverse }]}>
-              Submitting...
-            </Text>
+            <>
+              <ActivityIndicator size="small" color={themeColors.textInverse} />
+              <Text style={[styles.submitButtonText, { color: themeColors.textInverse }]}>
+                Submitting...
+              </Text>
+            </>
           ) : (
             <>
               <MaterialIcons name="send" size={20} color={themeColors.textInverse} />
@@ -380,6 +589,38 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   submitButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
+  },
+  emptyContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 40,
+    paddingVertical: 80,
+  },
+  emptyText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    marginTop: 16,
+    marginBottom: 24,
+  },
+  backButton: {
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  backButtonText: {
     fontSize: 16,
     fontWeight: '600',
   },

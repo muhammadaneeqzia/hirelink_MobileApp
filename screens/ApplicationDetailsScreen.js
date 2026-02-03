@@ -1,5 +1,5 @@
 // ApplicationDetailsScreen.js - Screen to view application details
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,18 +9,104 @@ import {
   Platform,
   Alert,
   Linking,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import { updateApplicationStatus } from '../lib/users/applications';
+import { getUserProfile } from '../lib/users/users';
+
+// Helper function to format time
+const formatTime = (dateString) => {
+  if (!dateString) return 'Recently';
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffInSeconds = Math.floor((now - date) / 1000);
+
+  if (diffInSeconds < 60) return 'Just now';
+  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+  if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`;
+  if (diffInSeconds < 2592000) return `${Math.floor(diffInSeconds / 604800)}w ago`;
+  return date.toLocaleDateString();
+};
 
 export default function ApplicationDetailsScreen({ navigation, route }) {
   const { themeColors } = useTheme();
+  const { showSuccess, showError } = useToast();
   const { application } = route.params || {};
+  const [loading, setLoading] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [currentApplication, setCurrentApplication] = useState(application);
+  
+  // Log initial application data
+  useEffect(() => {
+    console.log('ApplicationDetailsScreen mounted with application:', {
+      hasApplication: !!application,
+      applicationId: application?.id,
+      applicantId: application?.applicant_id,
+      hasApplicants: !!application?.applicants,
+      applicantsId: application?.applicants?.id,
+    });
+  }, []);
 
-  // Mock application data - replace with actual data from route params
-  const applicationData = application || {
+  // Map database structure to expected format
+  const mapApplicationData = (app) => {
+    if (!app) return null;
+    
+    const applicant = app.applicants || {};
+    const post = app.posts || {};
+    
+    // Ensure we get applicant_id from the app object
+    const applicantId = app.applicant_id || applicant.id || null;
+    
+    console.log('Mapping application data:', {
+      appId: app.id,
+      applicant_id: app.applicant_id,
+      applicantIdFromApp: app.applicant_id,
+      applicantIdFromNested: applicant.id,
+      finalApplicantId: applicantId,
+    });
+    
+    return {
+      id: app.id,
+      applicantId: applicantId, // Use the extracted applicantId
+      applicantName: applicant.full_name || 'Applicant',
+      email: applicant.email || '',
+      phone: applicant.phone || '',
+      jobTitle: post.job_title || post.title || 'Job Title',
+      experience: app.experience || '',
+      status: app.status || 'pending',
+      appliedDate: formatTime(app.created_at),
+      hasResume: !!app.resume_url,
+      resumeUrl: app.resume_url,
+      coverLetter: app.cover_letter || '',
+      skills: [], // Skills not in database yet
+      education: '', // Education not in database yet
+      currentPosition: '', // Current position not in database yet
+      // Keep original data for reference
+      originalData: app,
+    };
+  };
+
+  // Update current application when route params change
+  useEffect(() => {
+    if (application) {
+      console.log('Application received in ApplicationDetailsScreen:', {
+        id: application.id,
+        applicant_id: application.applicant_id,
+        applicants: application.applicants,
+        hasApplicants: !!application.applicants,
+      });
+      setCurrentApplication(application);
+    }
+  }, [application]);
+
+  const applicationData = mapApplicationData(currentApplication) || {
     id: '1',
+    applicantId: '1', // Fallback applicant ID
     applicantName: 'John Doe',
     email: 'john.doe@example.com',
     phone: '+1 234 567 8900',
@@ -47,30 +133,115 @@ John Doe`,
   };
 
   const handleViewProfile = () => {
-    navigation.navigate('ApplicantProfile', { applicantId: applicationData.id });
+    // Get applicant ID from multiple possible sources
+    let applicantId = null;
+    
+    console.log('🔍 [View Profile] Current application data:', {
+      routeParams: route.params,
+      application: application,
+      currentApplication: currentApplication,
+      applicationData: applicationData,
+      applicantIdFromData: applicationData?.applicantId,
+      applicantIdFromCurrent: currentApplication?.applicant_id,
+      applicantsId: currentApplication?.applicants?.id,
+      applicationId: application?.id,
+      currentApplicationId: currentApplication?.id,
+    });
+    
+    // Priority 1: Try from route params application directly (most reliable)
+    if (application && application.applicant_id) {
+      applicantId = application.applicant_id;
+      console.log('✅ [View Profile] Using applicant_id from route.params.application:', applicantId);
+    }
+    // Priority 2: Try from current application's applicant_id
+    else if (currentApplication && currentApplication.applicant_id) {
+      applicantId = currentApplication.applicant_id;
+      console.log('✅ [View Profile] Using applicant_id from currentApplication:', applicantId);
+    }
+    // Priority 3: Try from applicants nested object (from joined query)
+    else if (currentApplication && currentApplication.applicants && currentApplication.applicants.id) {
+      applicantId = currentApplication.applicants.id;
+      console.log('✅ [View Profile] Using applicants.id from currentApplication:', applicantId);
+    }
+    // Priority 4: Try from route params applicants
+    else if (application && application.applicants && application.applicants.id) {
+      applicantId = application.applicants.id;
+      console.log('✅ [View Profile] Using applicants.id from route.params.application:', applicantId);
+    }
+    // Priority 5: Try from mapped application data
+    else if (applicationData && applicationData.applicantId) {
+      applicantId = applicationData.applicantId;
+      console.log('✅ [View Profile] Using applicantId from applicationData:', applicantId);
+    }
+    // Last resort: should not happen
+    else {
+      console.error('❌ [View Profile] Applicant ID not found in any source. Full data:', {
+        applicationData,
+        currentApplication,
+        application: route.params?.application,
+        routeParams: route.params,
+      });
+      showError('Unable to find applicant information. Please try again.');
+      return;
+    }
+    
+    // Validate applicant ID format (should be UUID)
+    if (!applicantId) {
+      console.error('❌ [View Profile] Applicant ID is null or undefined');
+      showError('Unable to find applicant information. Please try again.');
+      return;
+    }
+    
+    // Make sure we're not using application ID instead of applicant ID
+    if (applicantId === application?.id || applicantId === currentApplication?.id) {
+      console.error('❌ [View Profile] ERROR: Using application ID instead of applicant ID!', {
+        applicantId,
+        applicationId: application?.id,
+        currentApplicationId: currentApplication?.id,
+      });
+      showError('Invalid applicant ID. Please contact support.');
+      return;
+    }
+    
+    console.log('✅ [View Profile] Final applicantId to navigate:', applicantId);
+    console.log('✅ [View Profile] Applicant ID type:', typeof applicantId);
+    console.log('✅ [View Profile] Applicant ID length:', applicantId?.length);
+    
+    // Navigate directly - let ApplicantProfileScreen handle errors gracefully
+    // The screen will show appropriate error if user doesn't exist
+    console.log('✅ [View Profile] Navigating to ApplicantProfile with applicantId:', applicantId);
+    navigation.navigate('ApplicantProfile', { applicantId });
   };
 
   const handleViewResume = () => {
-    // TODO: Open resume file or PDF viewer
-    Alert.alert(
-      'Resume',
-      'Resume will open in PDF viewer',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Open',
-          onPress: () => {
-            // TODO: Implement resume viewing
-            console.log('Opening resume...');
-          },
-        },
-      ]
-    );
+    if (applicationData.resumeUrl) {
+      Linking.openURL(applicationData.resumeUrl).catch(() => {
+        Alert.alert('Error', 'Unable to open resume. Please check the URL.');
+      });
+    } else {
+      Alert.alert('Resume', 'No resume available for this application');
+    }
   };
 
-  const handleDownloadResume = () => {
-    // TODO: Download resume
-    Alert.alert('Download', 'Resume download started');
+  const handleDownloadResume = async () => {
+    if (!applicationData.resumeUrl) {
+      Alert.alert('Resume', 'No resume available for this application');
+      return;
+    }
+
+    try {
+      // Open the resume URL in browser or download
+      const canOpen = await Linking.canOpenURL(applicationData.resumeUrl);
+      if (canOpen) {
+        await Linking.openURL(applicationData.resumeUrl);
+        showSuccess('Opening resume...');
+      } else {
+        showError('Unable to open resume URL');
+      }
+    } catch (error) {
+      console.error('Open resume error:', error);
+      showError('Failed to open resume');
+    }
   };
 
   const handleContact = (type) => {
@@ -81,7 +252,7 @@ John Doe`,
     }
   };
 
-  const handleStatusChange = (newStatus) => {
+  const handleStatusChange = async (newStatus) => {
     Alert.alert(
       'Change Status',
       `Are you sure you want to mark this application as ${newStatus}?`,
@@ -89,9 +260,35 @@ John Doe`,
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Confirm',
-          onPress: () => {
-            // TODO: Update application status
-            Alert.alert('Success', `Application status updated to ${newStatus}`);
+          onPress: async () => {
+            try {
+              setUpdating(true);
+              const result = await updateApplicationStatus(applicationData.id, newStatus);
+              
+              if (result.success) {
+                // Update local state
+                setCurrentApplication({
+                  ...currentApplication,
+                  status: newStatus,
+                });
+                showSuccess(`Application status updated to ${newStatus}`);
+                
+                // Notify parent screen to refresh if needed
+                navigation.setParams({
+                  application: {
+                    ...currentApplication,
+                    status: newStatus,
+                  },
+                });
+              } else {
+                showError(result.error || 'Failed to update application status');
+              }
+            } catch (error) {
+              console.error('Update status error:', error);
+              showError('Failed to update application status');
+            } finally {
+              setUpdating(false);
+            }
           },
         },
       ]
@@ -112,6 +309,22 @@ John Doe`,
         return themeColors.textTertiary;
     }
   };
+
+  if (!applicationData) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={themeColors.primary} />
+          <Text style={[styles.loadingText, { color: themeColors.textSecondary }]}>
+            Loading application details...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView
@@ -154,7 +367,7 @@ John Doe`,
               ]}
             >
               <Text style={[styles.avatarText, { color: themeColors.primary }]}>
-                {applicationData.applicantName.charAt(0).toUpperCase()}
+                {(applicationData.applicantName || 'A').charAt(0).toUpperCase()}
               </Text>
             </View>
             <View style={styles.applicantInfo}>
@@ -183,8 +396,8 @@ John Doe`,
                       { color: getStatusColor(applicationData.status) },
                     ]}
                   >
-                    {applicationData.status.charAt(0).toUpperCase() +
-                      applicationData.status.slice(1)}
+                    {((applicationData.status || 'pending').charAt(0).toUpperCase() +
+                      (applicationData.status || 'pending').slice(1))}
                   </Text>
                 </View>
                 <View style={styles.dateInfo}>
@@ -331,11 +544,18 @@ John Doe`,
               <TouchableOpacity
                 style={[styles.resumeButton, { backgroundColor: themeColors.primary }]}
                 onPress={handleViewResume}
+                disabled={loading}
               >
-                <MaterialIcons name="visibility" size={20} color={themeColors.textInverse} />
-                <Text style={[styles.resumeButtonText, { color: themeColors.textInverse }]}>
-                  View Resume
-                </Text>
+                {loading ? (
+                  <ActivityIndicator size="small" color={themeColors.textInverse} />
+                ) : (
+                  <>
+                    <MaterialIcons name="visibility" size={20} color={themeColors.textInverse} />
+                    <Text style={[styles.resumeButtonText, { color: themeColors.textInverse }]}>
+                      View Resume
+                    </Text>
+                  </>
+                )}
               </TouchableOpacity>
               <TouchableOpacity
                 style={[
@@ -347,11 +567,18 @@ John Doe`,
                   },
                 ]}
                 onPress={handleDownloadResume}
+                disabled={loading}
               >
-                <MaterialIcons name="download" size={20} color={themeColors.primary} />
-                <Text style={[styles.resumeButtonText, { color: themeColors.primary }]}>
-                  Download
-                </Text>
+                {loading ? (
+                  <ActivityIndicator size="small" color={themeColors.primary} />
+                ) : (
+                  <>
+                    <MaterialIcons name="download" size={20} color={themeColors.primary} />
+                    <Text style={[styles.resumeButtonText, { color: themeColors.primary }]}>
+                      Download
+                    </Text>
+                  </>
+                )}
               </TouchableOpacity>
             </View>
           </View>
@@ -553,15 +780,22 @@ John Doe`,
                     },
                   ]}
                   onPress={() => handleStatusChange('reviewed')}
+                  disabled={updating}
                 >
-                  <MaterialIcons
-                    name="check-circle"
-                    size={20}
-                    color={themeColors.textInverse}
-                  />
-                  <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
-                    Mark as Reviewed
-                  </Text>
+                  {updating ? (
+                    <ActivityIndicator size="small" color={themeColors.textInverse} />
+                  ) : (
+                    <>
+                      <MaterialIcons
+                        name="check-circle"
+                        size={20}
+                        color={themeColors.textInverse}
+                      />
+                      <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
+                        Mark as Reviewed
+                      </Text>
+                    </>
+                  )}
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[
@@ -573,11 +807,18 @@ John Doe`,
                     },
                   ]}
                   onPress={() => handleStatusChange('accepted')}
+                  disabled={updating}
                 >
-                  <MaterialIcons name="done" size={20} color={themeColors.textInverse} />
-                  <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
-                    Accept
-                  </Text>
+                  {updating ? (
+                    <ActivityIndicator size="small" color={themeColors.textInverse} />
+                  ) : (
+                    <>
+                      <MaterialIcons name="done" size={20} color={themeColors.textInverse} />
+                      <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
+                        Accept
+                      </Text>
+                    </>
+                  )}
                 </TouchableOpacity>
               </View>
             </>
@@ -591,11 +832,18 @@ John Doe`,
                 },
               ]}
               onPress={() => handleStatusChange('accepted')}
+              disabled={updating}
             >
-              <MaterialIcons name="done" size={20} color={themeColors.textInverse} />
-              <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
-                Accept Application
-              </Text>
+              {updating ? (
+                <ActivityIndicator size="small" color={themeColors.textInverse} />
+              ) : (
+                <>
+                  <MaterialIcons name="done" size={20} color={themeColors.textInverse} />
+                  <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
+                    Accept Application
+                  </Text>
+                </>
+              )}
             </TouchableOpacity>
           )}
           {applicationData.status !== 'rejected' && (
@@ -608,11 +856,18 @@ John Doe`,
                 },
               ]}
               onPress={() => handleStatusChange('rejected')}
+              disabled={updating}
             >
-              <MaterialIcons name="close" size={20} color={themeColors.textInverse} />
-              <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
-                Reject Application
-              </Text>
+              {updating ? (
+                <ActivityIndicator size="small" color={themeColors.textInverse} />
+              ) : (
+                <>
+                  <MaterialIcons name="close" size={20} color={themeColors.textInverse} />
+                  <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
+                    Reject Application
+                  </Text>
+                </>
+              )}
             </TouchableOpacity>
           )}
         </View>
@@ -909,5 +1164,15 @@ const styles = StyleSheet.create({
   actionButtonText: {
     fontSize: 16,
     fontWeight: 'bold',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
   },
 });

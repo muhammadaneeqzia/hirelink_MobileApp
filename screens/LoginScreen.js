@@ -71,13 +71,13 @@ export default function LoginScreen({ navigation, route }) {
     
     if (result.success) {
       showSuccess('Login successful! Welcome back.');
-      
+    
       // Navigate to Root - MyTabs will show appropriate tabs based on user_type
       setTimeout(() => {
-        navigation.reset({
-          index: 0,
-          routes: [{ name: 'Root' }],
-        });
+    navigation.reset({
+      index: 0,
+      routes: [{ name: 'Root' }],
+    });
       }, 500);
     } else {
       showError(result.error);
@@ -226,9 +226,9 @@ export default function LoginScreen({ navigation, route }) {
               {loading ? (
                 <ActivityIndicator color={themeColors.textInverse} />
               ) : (
-                <Text style={[styles.loginButtonText, { color: themeColors.textInverse }]}>
-                  Sign In
-                </Text>
+              <Text style={[styles.loginButtonText, { color: themeColors.textInverse }]}>
+                Sign In
+              </Text>
               )}
             </TouchableOpacity>
           </View>

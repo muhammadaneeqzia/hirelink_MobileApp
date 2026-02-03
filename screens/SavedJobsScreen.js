@@ -1,5 +1,5 @@
 // SavedJobsScreen.js - Saved jobs screen for job seekers
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,10 +8,28 @@ import {
   TouchableOpacity,
   Platform,
   RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import { getSavedJobs, unsaveJob } from '../lib/users/savedJobs';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// Helper function to format time
+const formatTime = (dateString) => {
+  if (!dateString) return 'Recently';
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffInSeconds = Math.floor((now - date) / 1000);
+
+  if (diffInSeconds < 60) return 'Just now';
+  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+  if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`;
+  return date.toLocaleDateString();
+};
 
 // Saved Job Card Component
 const SavedJobCard = ({ job, onPress, onRemove, colors }) => {
@@ -83,44 +101,96 @@ const SavedJobCard = ({ job, onPress, onRemove, colors }) => {
 
 export default function SavedJobsScreen({ navigation }) {
   const { themeColors } = useTheme();
+  const { showError, showSuccess } = useToast();
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [savedJobs, setSavedJobs] = useState([]);
 
-  // Mock data
-  const [savedJobs, setSavedJobs] = useState([
-    {
-      id: '1',
-      title: 'Product Manager',
-      company: 'StartupXYZ',
-      location: 'San Francisco, CA',
-      salary: '$90k - $120k',
-      type: 'Full-time',
-      savedDate: '2 days ago',
-    },
-    {
-      id: '2',
-      title: 'Senior Software Engineer',
-      company: 'Tech Corp',
-      location: 'New York, NY',
-      salary: '$100k - $150k',
-      type: 'Full-time',
-      savedDate: '1 week ago',
-    },
-  ]);
+  // Load saved jobs on mount
+  useEffect(() => {
+    loadSavedJobs();
+  }, []);
 
-  const handleRefresh = () => {
+  // Reload when screen comes into focus
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadSavedJobs();
+    });
+    return unsubscribe;
+  }, [navigation]);
+
+  const loadSavedJobs = async () => {
+    try {
+      setLoading(true);
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) {
+        showError('User not found. Please login again.');
+        setLoading(false);
+        return;
+      }
+
+      const result = await getSavedJobs(userId);
+      if (result.success && result.savedJobs) {
+        // Map saved jobs to display format
+        const mappedJobs = result.savedJobs
+          .filter(item => item.posts && item.posts.status === 'active') // Only show active jobs
+          .map(item => {
+            const post = item.posts;
+            return {
+              id: post.id,
+              savedJobId: item.id,
+              title: post.job_title || post.title || 'Job Title',
+              company: post.users?.full_name || 'Company',
+              location: post.job_location || 'Location not specified',
+              salary: post.job_salary || 'Salary not specified',
+              type: 'Full-time',
+              savedDate: formatTime(item.created_at),
+              post: post,
+            };
+          });
+        setSavedJobs(mappedJobs);
+      } else {
+        showError(result.error || 'Failed to load saved jobs');
+        setSavedJobs([]);
+      }
+    } catch (error) {
+      console.error('Load saved jobs error:', error);
+      showError('Failed to load saved jobs');
+      setSavedJobs([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => {
-      setRefreshing(false);
-    }, 1000);
+    await loadSavedJobs();
+    setRefreshing(false);
   };
 
   const handleJobPress = (job) => {
-    // TODO: Navigate to job details
-    console.log('Job pressed:', job.id);
+    navigation.navigate('JobDetails', { jobId: job.id });
   };
 
-  const handleRemove = (job) => {
-    setSavedJobs(savedJobs.filter((j) => j.id !== job.id));
+  const handleRemove = async (job) => {
+    try {
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) {
+        showError('User not found. Please login again.');
+        return;
+      }
+
+      const result = await unsaveJob(userId, job.id);
+      if (result.success) {
+        setSavedJobs(savedJobs.filter((j) => j.id !== job.id));
+        showSuccess('Job unsaved');
+      } else {
+        showError(result.error || 'Failed to unsave job');
+      }
+    } catch (error) {
+      console.error('Remove saved job error:', error);
+      showError('Failed to unsave job');
+    }
   };
 
   return (
@@ -147,14 +217,22 @@ export default function SavedJobsScreen({ navigation }) {
         </View>
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
-        }
-      >
-        {savedJobs.length === 0 ? (
+      {loading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={themeColors.primary} />
+          <Text style={[styles.loadingText, { color: themeColors.textSecondary }]}>
+            Loading saved jobs...
+          </Text>
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+          }
+        >
+          {savedJobs.length === 0 ? (
           <View style={styles.emptyContainer}>
             <MaterialIcons
               name="bookmark-border"
@@ -188,8 +266,9 @@ export default function SavedJobsScreen({ navigation }) {
               />
             ))}
           </View>
-        )}
-      </ScrollView>
+          )}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
@@ -324,5 +403,15 @@ const styles = StyleSheet.create({
   applyButtonText: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
   },
 });

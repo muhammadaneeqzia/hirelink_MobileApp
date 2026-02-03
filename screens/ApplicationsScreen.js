@@ -15,6 +15,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getCompanyApplications } from '../lib/users/applications';
+import { markAllNotificationsAsRead } from '../lib/users/notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Helper function to format time
@@ -168,7 +169,20 @@ export default function ApplicationsScreen({ navigation }) {
   // Load applications on mount
   useEffect(() => {
     loadApplications();
+    markNotificationsAsRead();
   }, []);
+
+  // Mark notifications as read when viewing applications
+  const markNotificationsAsRead = async () => {
+    try {
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) return;
+
+      await markAllNotificationsAsRead(userId);
+    } catch (error) {
+      console.error('Mark notifications as read error:', error);
+    }
+  };
 
   // Reload when screen comes into focus
   useEffect(() => {

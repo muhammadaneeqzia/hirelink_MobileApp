@@ -1,5 +1,5 @@
 // MyApplicationDetailsScreen.js - View complete application details
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,17 +9,103 @@ import {
   Platform,
   Linking,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import { getUserApplications } from '../lib/users/applications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// Helper function to format time
+const formatTime = (dateString) => {
+  if (!dateString) return 'Recently';
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffInSeconds = Math.floor((now - date) / 1000);
+
+  if (diffInSeconds < 60) return 'Just now';
+  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+  if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`;
+  if (diffInSeconds < 2592000) return `${Math.floor(diffInSeconds / 604800)}w ago`;
+  return date.toLocaleDateString();
+};
 
 export default function MyApplicationDetailsScreen({ navigation, route }) {
   const { themeColors } = useTheme();
-  const { application } = route.params || {};
+  const { showError } = useToast();
+  const { applicationId, application: routeApplication } = route.params || {};
+  const [loading, setLoading] = useState(true);
+  const [applicationData, setApplicationData] = useState(null);
 
-  // Mock application data
-  const applicationData = application || {
+  // Load application data on mount
+  useEffect(() => {
+    loadApplicationData();
+  }, []);
+
+  const loadApplicationData = async () => {
+    try {
+      setLoading(true);
+      
+      // If application data is passed directly, use it
+      if (routeApplication && !applicationId) {
+        setApplicationData(routeApplication);
+        setLoading(false);
+        return;
+      }
+
+      // Otherwise, fetch from database
+      if (applicationId) {
+        const userId = await AsyncStorage.getItem('userId');
+        if (!userId) {
+          showError('User not found. Please login again.');
+          setLoading(false);
+          return;
+        }
+
+        // Get all user applications and find the one with matching ID
+        const result = await getUserApplications(userId);
+        if (result.success && result.applications) {
+          const app = result.applications.find(a => a.id === applicationId);
+          if (app) {
+            const post = app.posts;
+            setApplicationData({
+              id: app.id,
+              jobPostId: app.job_post_id,
+              jobTitle: post?.job_title || post?.title || 'Job Title',
+              company: post?.users?.full_name || 'Company',
+              location: post?.job_location || 'Location not specified',
+              status: app.status || 'pending',
+              appliedDate: formatTime(app.created_at),
+              coverLetter: app.cover_letter || '',
+              resumeUrl: app.resume_url,
+              experience: app.experience,
+              application: app,
+            });
+          } else {
+            showError('Application not found');
+          }
+        } else {
+          showError(result.error || 'Failed to load application details');
+        }
+      } else if (routeApplication) {
+        // Use route application data
+        setApplicationData(routeApplication);
+      } else {
+        showError('Application information not found');
+      }
+    } catch (error) {
+      console.error('Load application data error:', error);
+      showError('Failed to load application details');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Fallback mock data if nothing is loaded
+  const fallbackData = {
     id: '1',
     jobTitle: 'Senior Software Engineer',
     company: 'Tech Corp',
@@ -44,6 +130,46 @@ John Doe`,
     linkedIn: 'https://linkedin.com/in/johndoe',
     jobId: '1',
   };
+
+  if (loading) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={themeColors.primary} />
+          <Text style={[styles.loadingText, { color: themeColors.textSecondary }]}>
+            Loading application details...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!applicationData) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.emptyContainer}>
+          <MaterialIcons name="description" size={64} color={themeColors.textTertiary} />
+          <Text style={[styles.emptyText, { color: themeColors.textSecondary }]}>
+            Application not found
+          </Text>
+          <TouchableOpacity
+            style={[styles.backButton, { backgroundColor: themeColors.primary }]}
+            onPress={() => navigation.goBack()}
+          >
+            <Text style={[styles.backButtonText, { color: themeColors.textInverse }]}>
+              Go Back
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const getStatusColor = (status) => {
     switch (status) {
@@ -76,16 +202,30 @@ John Doe`,
   };
 
   const handleViewJob = () => {
-    navigation.navigate('JobDetails', { job: { id: applicationData.jobId } });
+    if (applicationData.jobPostId) {
+      navigation.navigate('JobDetails', { jobId: applicationData.jobPostId });
+    } else {
+      showError('Job information not available');
+    }
   };
 
   const handleViewCompany = () => {
-    navigation.navigate('CompanyProfileView', { companyId: '1' });
+    const companyId = applicationData.application?.posts?.user_id;
+    if (companyId) {
+      navigation.navigate('CompanyProfileView', { companyId });
+    } else {
+      showError('Company information not available');
+    }
   };
 
   const handleViewResume = () => {
-    // TODO: Open resume viewer
-    Alert.alert('Resume', 'Resume viewer will open here');
+    if (applicationData.resumeUrl) {
+      Linking.openURL(applicationData.resumeUrl).catch(() => {
+        Alert.alert('Error', 'Unable to open resume. Please check the URL.');
+      });
+    } else {
+      Alert.alert('Resume', 'No resume available for this application');
+    }
   };
 
   return (
@@ -164,7 +304,7 @@ John Doe`,
               ]}
             >
               <Text style={[styles.companyLogoText, { color: themeColors.primary }]}>
-                {applicationData.company.charAt(0)}
+                {(applicationData.company || 'C').charAt(0).toUpperCase()}
               </Text>
             </View>
             <View style={styles.companyInfo}>
@@ -211,32 +351,52 @@ John Doe`,
         </View>
 
         {/* Resume */}
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: themeColors.backgroundSecondary,
-              borderColor: themeColors.border,
-            },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: themeColors.text }]}>Resume</Text>
-          <TouchableOpacity
-            style={styles.resumeButton}
-            onPress={handleViewResume}
+        {applicationData.resumeUrl && (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: themeColors.backgroundSecondary,
+                borderColor: themeColors.border,
+              },
+            ]}
           >
-            <MaterialIcons name="description" size={24} color={themeColors.primary} />
-            <View style={styles.resumeInfo}>
-              <Text style={[styles.resumeName, { color: themeColors.text }]}>
-                {applicationData.resume.name}
-              </Text>
-              <Text style={[styles.resumeSize, { color: themeColors.textSecondary }]}>
-                {(applicationData.resume.size / 1024).toFixed(2)} KB
-              </Text>
-            </View>
-            <MaterialIcons name="chevron-right" size={24} color={themeColors.textSecondary} />
-          </TouchableOpacity>
-        </View>
+            <Text style={[styles.cardTitle, { color: themeColors.text }]}>Resume</Text>
+            <TouchableOpacity
+              style={styles.resumeButton}
+              onPress={handleViewResume}
+            >
+              <MaterialIcons name="description" size={24} color={themeColors.primary} />
+              <View style={styles.resumeInfo}>
+                <Text style={[styles.resumeName, { color: themeColors.text }]}>
+                  Resume.pdf
+                </Text>
+                <Text style={[styles.resumeSize, { color: themeColors.textSecondary }]}>
+                  Tap to view
+                </Text>
+              </View>
+              <MaterialIcons name="chevron-right" size={24} color={themeColors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Experience */}
+        {applicationData.experience && (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: themeColors.backgroundSecondary,
+                borderColor: themeColors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.cardTitle, { color: themeColors.text }]}>Experience</Text>
+            <Text style={[styles.experienceText, { color: themeColors.text }]}>
+              {applicationData.experience}
+            </Text>
+          </View>
+        )}
 
         {/* Additional Links */}
         {(applicationData.portfolio || applicationData.linkedIn) && (
@@ -492,5 +652,41 @@ const styles = StyleSheet.create({
   messageText: {
     fontSize: 14,
     lineHeight: 20,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
+  },
+  emptyContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 40,
+    paddingVertical: 80,
+  },
+  emptyText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    marginTop: 16,
+    marginBottom: 24,
+  },
+  backButton: {
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  backButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  experienceText: {
+    fontSize: 14,
+    lineHeight: 22,
   },
 });

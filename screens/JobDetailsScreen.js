@@ -1,5 +1,5 @@
 // JobDetailsScreen.js - Complete job details screen
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,79 +8,204 @@ import {
   TouchableOpacity,
   Platform,
   Linking,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import { getPostById } from '../lib/users/posts';
+import { checkApplicationExists } from '../lib/users/applications';
+import { checkJobSaved, saveJob, unsaveJob } from '../lib/users/savedJobs';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// Helper function to format time
+const formatTime = (dateString) => {
+  if (!dateString) return 'Recently';
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffInSeconds = Math.floor((now - date) / 1000);
+
+  if (diffInSeconds < 60) return 'Just now';
+  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+  if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`;
+  return date.toLocaleDateString();
+};
 
 export default function JobDetailsScreen({ navigation, route }) {
   const { themeColors } = useTheme();
-  const { job } = route.params || {};
+  const { showError, showSuccess } = useToast();
+  const { jobId, job: routeJob } = route.params || {};
+  const [loading, setLoading] = useState(true);
+  const [jobData, setJobData] = useState(null);
+  const [hasApplied, setHasApplied] = useState(false);
+  const [isSaved, setIsSaved] = useState(false);
 
-  // Mock job data if not provided
-  const jobData = job || {
-    id: '1',
-    title: 'Senior Software Engineer',
-    company: 'Tech Corp',
-    location: 'New York, NY',
-    salary: '$100k - $150k',
-    type: 'Full-time',
-    posted: '2 days ago',
-    description: `We are looking for an experienced Senior Software Engineer to join our dynamic team. You will be responsible for designing, developing, and maintaining scalable web applications.
+  // Load job details on mount
+  useEffect(() => {
+    loadJobDetails();
+  }, []);
 
-Responsibilities:
-• Design and develop high-quality software solutions
-• Collaborate with cross-functional teams
-• Write clean, maintainable code
-• Participate in code reviews
-• Mentor junior developers
+  // Reload when screen comes into focus
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      if (jobId) {
+        loadJobDetails();
+      }
+    });
+    return unsubscribe;
+  }, [navigation]);
 
-Requirements:
-• 5+ years of experience in software development
-• Strong proficiency in React, Node.js, and TypeScript
-• Experience with cloud platforms (AWS preferred)
-• Excellent problem-solving skills
-• Strong communication skills
+  const loadJobDetails = async () => {
+    try {
+      setLoading(true);
+      
+      // If job data is passed directly, use it
+      if (routeJob && !jobId) {
+        setJobData(routeJob);
+        setLoading(false);
+        return;
+      }
 
-Benefits:
-• Competitive salary and equity
-• Health, dental, and vision insurance
-• Flexible work hours
-• Remote work options
-• Professional development opportunities`,
-    requirements: [
-      '5+ years of experience in software development',
-      'Strong proficiency in React, Node.js, and TypeScript',
-      'Experience with cloud platforms (AWS preferred)',
-      'Excellent problem-solving skills',
-      'Strong communication skills',
-    ],
-    skills: ['React', 'Node.js', 'TypeScript', 'AWS', 'MongoDB'],
-    benefits: [
-      'Competitive salary and equity',
-      'Health, dental, and vision insurance',
-      'Flexible work hours',
-      'Remote work options',
-      'Professional development opportunities',
-    ],
-    companyId: '1',
+      // Otherwise, fetch from database
+      if (jobId) {
+        const result = await getPostById(jobId);
+        if (result.success && result.post) {
+          const post = result.post;
+          setJobData({
+            id: post.id,
+            title: post.job_title || post.title || 'Job Title',
+            company: post.users?.full_name || 'Company',
+            location: post.job_location || 'Location not specified',
+            salary: post.job_salary || 'Salary not specified',
+            type: 'Full-time',
+            posted: formatTime(post.created_at),
+            description: post.job_description || post.content || 'No description available',
+            requirements: post.job_requirements ? post.job_requirements.split('\n').filter(r => r.trim()) : [],
+            skills: post.job_requirements ? post.job_requirements.split(',').slice(0, 5) : [],
+            companyId: post.user_id,
+            post: post,
+          });
+
+          // Check if user has applied and saved
+          const userId = await AsyncStorage.getItem('userId');
+          if (userId) {
+            // Check if applied
+            const checkResult = await checkApplicationExists(userId, post.id);
+            if (checkResult.success) {
+              setHasApplied(checkResult.hasApplied);
+            }
+            
+            // Check if saved
+            const savedResult = await checkJobSaved(userId, post.id);
+            if (savedResult.success) {
+              setIsSaved(savedResult.isSaved);
+            }
+          }
+        } else {
+          showError(result.error || 'Failed to load job details');
+        }
+      }
+    } catch (error) {
+      console.error('Load job details error:', error);
+      showError('Failed to load job details');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const [isSaved, setIsSaved] = useState(jobData?.saved || false);
-
   const handleApply = () => {
-    navigation.navigate('ApplyJob', { job: jobData });
+    if (hasApplied) {
+      navigation.navigate('MyApplications');
+    } else if (jobData) {
+      navigation.navigate('ApplyJob', { jobId: jobData.id, job: jobData.post || jobData });
+    }
   };
 
   const handleViewCompany = () => {
-    navigation.navigate('CompanyProfileView', { companyId: jobData.companyId || '1' });
+    if (jobData?.companyId) {
+      navigation.navigate('CompanyProfileView', { companyId: jobData.companyId });
+    }
   };
 
-  const handleSaveJob = () => {
-    setIsSaved(!isSaved);
-    // TODO: Save/unsave job to backend
-    // For now, just update local state
+  const handleSaveJob = async () => {
+    try {
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) {
+        showError('Please login to save jobs');
+        return;
+      }
+
+      if (!jobData?.id) {
+        showError('Job information not found');
+        return;
+      }
+
+      if (isSaved) {
+        // Unsave job
+        const result = await unsaveJob(userId, jobData.id);
+        if (result.success) {
+          setIsSaved(false);
+          showSuccess('Job unsaved');
+        } else {
+          showError(result.error || 'Failed to unsave job');
+        }
+      } else {
+        // Save job
+        const result = await saveJob(userId, jobData.id);
+        if (result.success) {
+          setIsSaved(true);
+          showSuccess('Job saved');
+        } else {
+          showError(result.error || 'Failed to save job');
+        }
+      }
+    } catch (error) {
+      console.error('Save job error:', error);
+      showError('Failed to save job');
+    }
   };
+
+  if (loading) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={themeColors.primary} />
+          <Text style={[styles.loadingText, { color: themeColors.textSecondary }]}>
+            Loading job details...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!jobData) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.emptyContainer}>
+          <MaterialIcons name="work-outline" size={64} color={themeColors.textTertiary} />
+          <Text style={[styles.emptyText, { color: themeColors.textSecondary }]}>
+            Job not found
+          </Text>
+          <TouchableOpacity
+            style={[styles.backButton, { backgroundColor: themeColors.primary }]}
+            onPress={() => navigation.goBack()}
+          >
+            <Text style={[styles.backButtonText, { color: themeColors.textInverse }]}>
+              Go Back
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView
@@ -125,7 +250,7 @@ Benefits:
               ]}
             >
               <Text style={[styles.companyLogoText, { color: themeColors.primary }]}>
-                {jobData.company.charAt(0)}
+                {(jobData.company || 'C').charAt(0).toUpperCase()}
               </Text>
             </View>
             <View style={styles.companyInfo}>
@@ -253,7 +378,7 @@ Benefits:
         )}
       </ScrollView>
 
-      {/* Apply Button */}
+        {/* Apply Button */}
       <View
         style={[
           styles.applyContainer,
@@ -264,13 +389,22 @@ Benefits:
         ]}
       >
         <TouchableOpacity
-          style={[styles.applyButton, { backgroundColor: themeColors.primary }]}
+          style={[
+            styles.applyButton,
+            {
+              backgroundColor: hasApplied ? themeColors.textTertiary : themeColors.primary,
+            },
+          ]}
           onPress={handleApply}
           activeOpacity={0.8}
         >
-          <MaterialIcons name="send" size={20} color={themeColors.textInverse} />
+          <MaterialIcons
+            name={hasApplied ? 'check-circle' : 'send'}
+            size={20}
+            color={themeColors.textInverse}
+          />
           <Text style={[styles.applyButtonText, { color: themeColors.textInverse }]}>
-            Apply Now
+            {hasApplied ? 'Already Applied' : 'Apply Now'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -425,6 +559,38 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   applyButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
+  },
+  emptyContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 40,
+    paddingVertical: 80,
+  },
+  emptyText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    marginTop: 16,
+    marginBottom: 24,
+  },
+  backButton: {
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  backButtonText: {
     fontSize: 16,
     fontWeight: '600',
   },

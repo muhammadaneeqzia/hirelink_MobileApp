@@ -9,6 +9,7 @@ import {
   Platform,
   Image,
   Switch,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -100,10 +101,33 @@ export default function ProfileScreen({ navigation }) {
     console.log('About');
   };
 
-  const handleLogout = () => {
-    // TODO: Implement logout logic
-    console.log('Logout');
-    // navigation.replace('Login');
+  const handleLogout = async () => {
+    Alert.alert(
+      'Logout',
+      'Are you sure you want to logout?',
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Logout',
+          style: 'destructive',
+          onPress: async () => {
+            const { signOutUser } = await import('../lib/users/users');
+            const result = await signOutUser();
+            if (result.success) {
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'Login' }],
+              });
+            } else {
+              Alert.alert('Error', result.error || 'Failed to logout');
+            }
+          },
+        },
+      ]
+    );
   };
 
   return (

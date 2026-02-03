@@ -1,5 +1,5 @@
 // JobsScreen.js - Browse all jobs screen for job seekers
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,13 +9,33 @@ import {
   Platform,
   TextInput,
   RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import { getPosts } from '../lib/users/posts';
+import { getUserApplications, checkApplicationExists } from '../lib/users/applications';
+import { checkJobSaved, saveJob, unsaveJob } from '../lib/users/savedJobs';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// Helper function to format time
+const formatTime = (dateString) => {
+  if (!dateString) return 'Recently';
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffInSeconds = Math.floor((now - date) / 1000);
+
+  if (diffInSeconds < 60) return 'Just now';
+  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+  if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`;
+  return date.toLocaleDateString();
+};
 
 // Job Card Component
-const JobCard = ({ job, onPress, onSave, colors }) => {
+const JobCard = ({ job, onPress, onSave, onApply, colors }) => {
   return (
     <TouchableOpacity
       style={[
@@ -95,11 +115,23 @@ const JobCard = ({ job, onPress, onSave, colors }) => {
           Posted {job.posted}
         </Text>
         <TouchableOpacity
-          style={[styles.applyButton, { backgroundColor: colors.primary }]}
-          onPress={onPress}
+          style={[
+            styles.applyButton,
+            {
+              backgroundColor: job.hasApplied ? colors.textTertiary : colors.primary,
+            },
+          ]}
+          onPress={(e) => {
+            e.stopPropagation();
+            if (onApply) {
+              onApply();
+            } else {
+              onPress();
+            }
+          }}
         >
           <Text style={[styles.applyButtonText, { color: colors.textInverse }]}>
-            Apply Now
+            {job.hasApplied ? 'Applied' : 'Apply Now'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -107,88 +139,220 @@ const JobCard = ({ job, onPress, onSave, colors }) => {
   );
 };
 
-export default function JobsScreen({ navigation }) {
+export default function JobsScreen({ navigation, route }) {
   const { themeColors } = useTheme();
+  const { showError } = useToast();
   const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState(route?.params?.searchQuery || '');
   const [filter, setFilter] = useState('all'); // 'all', 'full-time', 'part-time', 'remote'
+  const [jobs, setJobs] = useState([]);
+  const [userApplications, setUserApplications] = useState([]);
 
-  // Mock data
-  const [jobs, setJobs] = useState([
-    {
-      id: '1',
-      title: 'Senior Software Engineer',
-      company: 'Tech Corp',
-      location: 'New York, NY',
-      salary: '$100k - $150k',
-      type: 'Full-time',
-      posted: '2 days ago',
-      saved: false,
-      skills: ['React', 'Node.js', 'TypeScript'],
-    },
-    {
-      id: '2',
-      title: 'Product Manager',
-      company: 'StartupXYZ',
-      location: 'San Francisco, CA',
-      salary: '$90k - $120k',
-      type: 'Full-time',
-      posted: '1 day ago',
-      saved: true,
-      skills: ['Product Strategy', 'Agile'],
-    },
-    {
-      id: '3',
-      title: 'UX Designer',
-      company: 'Design Studio',
-      location: 'Remote',
-      salary: '$80k - $110k',
-      type: 'Full-time',
-      posted: '3 days ago',
-      saved: false,
-      skills: ['Figma', 'UI/UX', 'Prototyping'],
-    },
-    {
-      id: '4',
-      title: 'Frontend Developer',
-      company: 'Web Agency',
-      location: 'Los Angeles, CA',
-      salary: '$85k - $115k',
-      type: 'Full-time',
-      posted: '4 days ago',
-      saved: false,
-      skills: ['React', 'JavaScript', 'CSS'],
-    },
-    {
-      id: '5',
-      title: 'Content Writer',
-      company: 'Media Company',
-      location: 'Remote',
-      salary: '$40k - $60k',
-      type: 'Part-time',
-      posted: '5 days ago',
-      saved: false,
-      skills: ['Writing', 'SEO', 'Content Strategy'],
-    },
-  ]);
+  // Load jobs on mount
+  useEffect(() => {
+    // Set search query from route params if available
+    if (route?.params?.searchQuery) {
+      setSearchQuery(route.params.searchQuery);
+    }
+    loadJobs();
+  }, []);
 
-  const handleRefresh = () => {
+  // Reload when screen comes into focus
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadJobs();
+    });
+    return unsubscribe;
+  }, [navigation]);
+
+  // Reload when filter changes
+  useEffect(() => {
+    loadJobs();
+  }, [filter]);
+
+  // Reload when search query changes (debounced)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (searchQuery !== undefined) {
+        loadJobs();
+      }
+    }, 500); // Debounce search
+
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Load user applications to check which jobs are already applied
+  useEffect(() => {
+    loadUserApplications();
+  }, []);
+
+  const loadUserApplications = async () => {
+    try {
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) return;
+
+      const result = await getUserApplications(userId);
+      if (result.success && result.applications) {
+        setUserApplications(result.applications);
+      }
+    } catch (error) {
+      console.error('Load user applications error:', error);
+    }
+  };
+
+  const loadJobs = async () => {
+    try {
+      setLoading(true);
+      // Get all job posts
+      const result = await getPosts(null, 'job', null);
+      
+      console.log('JobsScreen - getPosts result:', {
+        success: result.success,
+        postsCount: result.posts?.length || 0,
+        error: result.error,
+      });
+      
+      if (result.success && result.posts) {
+        console.log('JobsScreen - All job posts:', result.posts.length);
+        console.log('JobsScreen - Sample post:', result.posts[0]);
+        
+        // Filter only active jobs (status === 'active' or status is null/undefined which defaults to active)
+        let activeJobs = result.posts.filter((post) => {
+          // Include if status is 'active' or null/undefined (default is active)
+          return !post.status || post.status === 'active';
+        });
+        
+        console.log('JobsScreen - Active jobs after filter:', activeJobs.length);
+        
+        // Apply search filter
+        if (searchQuery.trim()) {
+          const query = searchQuery.toLowerCase();
+          activeJobs = activeJobs.filter((post) => {
+            const title = (post.job_title || post.title || '').toLowerCase();
+            const company = (post.users?.full_name || '').toLowerCase();
+            const location = (post.job_location || '').toLowerCase();
+            const description = (post.job_description || '').toLowerCase();
+            return title.includes(query) || company.includes(query) || location.includes(query) || description.includes(query);
+          });
+        }
+
+        // Apply type filter
+        if (filter === 'remote') {
+          activeJobs = activeJobs.filter((post) => 
+            (post.job_location || '').toLowerCase().includes('remote')
+          );
+        }
+
+        // Map to job format and check if user has applied and saved
+        const userId = await AsyncStorage.getItem('userId');
+        const mappedJobs = await Promise.all(
+          activeJobs.map(async (post) => {
+            let hasApplied = false;
+            let isSaved = false;
+            
+            if (userId) {
+              try {
+                // Check if applied
+                const checkResult = await checkApplicationExists(userId, post.id);
+                hasApplied = checkResult.success && checkResult.hasApplied;
+                
+                // Check if saved
+                const savedResult = await checkJobSaved(userId, post.id);
+                isSaved = savedResult.success && savedResult.isSaved;
+              } catch (error) {
+                console.error('Check application/saved error:', error);
+              }
+            }
+            
+            return {
+              id: post.id,
+              title: post.job_title || post.title || 'Job Title',
+              company: post.users?.full_name || 'Company',
+              location: post.job_location || 'Location not specified',
+              salary: post.job_salary || 'Salary not specified',
+              type: 'Full-time', // Default
+              posted: formatTime(post.created_at),
+              saved: isSaved,
+              skills: post.job_requirements ? post.job_requirements.split(',').slice(0, 3) : [],
+              hasApplied,
+              post: post, // Keep full post data
+            };
+          })
+        );
+
+        console.log('JobsScreen - Mapped jobs:', mappedJobs.length);
+        setJobs(mappedJobs);
+      } else {
+        console.error('JobsScreen - Failed to load jobs:', result.error);
+        showError(result.error || 'Failed to load jobs');
+        setJobs([]);
+      }
+    } catch (error) {
+      console.error('Load jobs error:', error);
+      console.error('Error details:', JSON.stringify(error, null, 2));
+      showError('Failed to load jobs');
+      setJobs([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => {
-      setRefreshing(false);
-    }, 1000);
+    await loadJobs();
+    await loadUserApplications();
+    setRefreshing(false);
   };
 
   const handleJobPress = (job) => {
-    navigation.navigate('JobDetails', { job });
+    navigation.navigate('JobDetails', { jobId: job.id });
   };
 
-  const handleSaveJob = (jobId) => {
-    setJobs(jobs.map(job => 
-      job.id === jobId 
-        ? { ...job, saved: !job.saved }
-        : job
-    ));
+  const handleSaveJob = async (jobId) => {
+    try {
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) {
+        showError('Please login to save jobs');
+        return;
+      }
+
+      const job = jobs.find(j => j.id === jobId);
+      if (!job) return;
+
+      if (job.saved) {
+        // Unsave job
+        const result = await unsaveJob(userId, jobId);
+        if (result.success) {
+          setJobs(jobs.map(j => 
+            j.id === jobId ? { ...j, saved: false } : j
+          ));
+        } else {
+          showError(result.error || 'Failed to unsave job');
+        }
+      } else {
+        // Save job
+        const result = await saveJob(userId, jobId);
+        if (result.success) {
+          setJobs(jobs.map(j => 
+            j.id === jobId ? { ...j, saved: true } : j
+          ));
+        } else {
+          showError(result.error || 'Failed to save job');
+        }
+      }
+    } catch (error) {
+      console.error('Save job error:', error);
+      showError('Failed to save job');
+    }
+  };
+
+  const handleApplyNow = (job) => {
+    if (job.hasApplied) {
+      navigation.navigate('MyApplications');
+    } else {
+      navigation.navigate('ApplyJob', { jobId: job.id, job: job.post });
+    }
   };
 
   const filterOptions = [
@@ -198,15 +362,8 @@ export default function JobsScreen({ navigation }) {
     { key: 'remote', label: 'Remote' },
   ];
 
-  const filteredJobs =
-    filter === 'all'
-      ? jobs
-      : jobs.filter((job) => {
-          if (filter === 'full-time') return job.type === 'Full-time';
-          if (filter === 'part-time') return job.type === 'Part-time';
-          if (filter === 'remote') return job.location.toLowerCase().includes('remote');
-          return true;
-        });
+  // Filter jobs (already filtered in loadJobs, but keep for client-side filtering if needed)
+  const filteredJobs = jobs;
 
   return (
     <SafeAreaView
@@ -244,7 +401,17 @@ export default function JobsScreen({ navigation }) {
             placeholderTextColor={themeColors.textTertiary}
             value={searchQuery}
             onChangeText={setSearchQuery}
+            onSubmitEditing={() => loadJobs()}
+            returnKeyType="search"
           />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity onPress={() => {
+              setSearchQuery('');
+              loadJobs();
+            }}>
+              <MaterialIcons name="close" size={20} color={themeColors.textSecondary} />
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -294,14 +461,22 @@ export default function JobsScreen({ navigation }) {
         </ScrollView>
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
-        }
-      >
-        {filteredJobs.length === 0 ? (
+      {loading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={themeColors.primary} />
+          <Text style={[styles.loadingText, { color: themeColors.textSecondary }]}>
+            Loading jobs...
+          </Text>
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+          }
+        >
+          {filteredJobs.length === 0 ? (
           <View style={styles.emptyContainer}>
             <MaterialIcons
               name="work-outline"
@@ -316,19 +491,21 @@ export default function JobsScreen({ navigation }) {
             </Text>
           </View>
         ) : (
-          <View style={styles.jobsContainer}>
+            <View style={styles.jobsContainer}>
               {filteredJobs.map((job) => (
                 <JobCard
                   key={job.id}
                   job={job}
                   onPress={() => handleJobPress(job)}
                   onSave={() => handleSaveJob(job.id)}
+                  onApply={() => handleApplyNow(job)}
                   colors={themeColors}
                 />
               ))}
-          </View>
-        )}
-      </ScrollView>
+            </View>
+          )}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
@@ -501,5 +678,15 @@ const styles = StyleSheet.create({
   applyButtonText: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
   },
 });

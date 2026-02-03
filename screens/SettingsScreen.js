@@ -101,7 +101,7 @@ export default function SettingsScreen({ navigation }) {
     navigation.navigate('About');
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     Alert.alert(
       'Logout',
       'Are you sure you want to logout?',
@@ -113,13 +113,17 @@ export default function SettingsScreen({ navigation }) {
         {
           text: 'Logout',
           style: 'destructive',
-          onPress: () => {
-            // TODO: Implement logout logic
-            // navigation.reset({
-            //   index: 0,
-            //   routes: [{ name: 'Login' }],
-            // });
-            Alert.alert('Success', 'Logged out successfully');
+          onPress: async () => {
+            const { signOutUser } = await import('../lib/users/users');
+            const result = await signOutUser();
+            if (result.success) {
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'Login' }],
+              });
+            } else {
+              Alert.alert('Error', result.error || 'Failed to logout');
+            }
           },
         },
       ]

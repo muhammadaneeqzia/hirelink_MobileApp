@@ -16,6 +16,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getUserProfile } from '../lib/users/users';
 import { getPosts } from '../lib/users/posts';
+import { getUnreadNotificationsCount, subscribeToUnreadCount } from '../lib/users/notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { width } = Dimensions.get('window');
@@ -91,18 +92,69 @@ export default function CompanyHomeScreen({ navigation }) {
   const [recentActivity, setRecentActivity] = useState([]);
   const [notificationCount, setNotificationCount] = useState(0);
 
+  // Load notification count function
+  const loadNotificationCount = async () => {
+    try {
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) return;
+
+      const result = await getUnreadNotificationsCount(userId);
+      if (result && result.success) {
+        setNotificationCount(result.count || 0);
+      }
+    } catch (error) {
+      console.error('Load notification count error:', error);
+    }
+  };
+
   // Load data on mount
   useEffect(() => {
     loadData();
+    loadNotificationCount();
   }, []);
 
   // Reload data when screen comes into focus
   useEffect(() => {
     const unsubscribe = navigation.addListener('focus', () => {
       loadData();
+      loadNotificationCount();
     });
     return unsubscribe;
   }, [navigation]);
+
+  // Set up real-time notification subscription
+  useEffect(() => {
+    let unsubscribeNotification = null;
+
+    const setupNotificationSubscription = async () => {
+      try {
+        const userId = await AsyncStorage.getItem('userId');
+        if (!userId) return;
+
+        // Load initial count
+        const result = await getUnreadNotificationsCount(userId);
+        if (result && result.success) {
+          setNotificationCount(result.count || 0);
+        }
+
+        // Subscribe to real-time updates
+        unsubscribeNotification = subscribeToUnreadCount(userId, (count) => {
+          setNotificationCount(count || 0);
+        });
+      } catch (error) {
+        console.error('Setup notification subscription error:', error);
+      }
+    };
+
+    setupNotificationSubscription();
+
+    // Cleanup on unmount
+    return () => {
+      if (unsubscribeNotification) {
+        unsubscribeNotification();
+      }
+    };
+  }, []);
 
   const loadData = async () => {
     try {
@@ -158,7 +210,6 @@ export default function CompanyHomeScreen({ navigation }) {
         }
 
         setRecentActivity(recentPosts.slice(0, 2));
-        setNotificationCount(totalApplications > 0 ? totalApplications : 0);
       }
     } catch (error) {
       console.error('Load data error:', error);
@@ -245,7 +296,7 @@ export default function CompanyHomeScreen({ navigation }) {
                 styles.notificationButton,
                 { backgroundColor: themeColors.backgroundSecondary },
               ]}
-              onPress={() => console.log('Notifications')}
+              onPress={() => navigation.navigate('Notifications')}
             >
               <MaterialIcons
                 name="notifications"
@@ -354,7 +405,7 @@ export default function CompanyHomeScreen({ navigation }) {
             <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
               Recent Activity
             </Text>
-            <TouchableOpacity onPress={() => console.log('View All')}>
+            <TouchableOpacity onPress={() => navigation.navigate('RecentActivity')}>
               <Text style={[styles.viewAllText, { color: themeColors.primary }]}>
                 View All
               </Text>
