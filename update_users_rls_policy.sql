@@ -4,6 +4,7 @@
 -- Drop existing restrictive policy
 DROP POLICY IF EXISTS "Users can view own profile" ON users;
 
+
 -- Create new policy that allows:
 -- 1. Users to view their own profile
 -- 2. Companies to view applicant profiles if they have applications for their job posts
