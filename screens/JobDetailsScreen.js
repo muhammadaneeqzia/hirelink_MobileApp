@@ -15,7 +15,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getPostById } from '../lib/users/posts';
-import { checkApplicationExists } from '../lib/users/applications';
+import { checkApplicationExists, oneClickApplyWithStoredResume } from '../lib/users/applications';
 import { checkJobSaved, saveJob, unsaveJob } from '../lib/users/savedJobs';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -41,6 +41,7 @@ export default function JobDetailsScreen({ navigation, route }) {
   const [jobData, setJobData] = useState(null);
   const [hasApplied, setHasApplied] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
 
   // Load job details on mount
   useEffect(() => {
@@ -63,7 +64,14 @@ export default function JobDetailsScreen({ navigation, route }) {
       
       // If job data is passed directly, use it
       if (routeJob && !jobId) {
-        setJobData(routeJob);
+        setJobData({
+          ...routeJob,
+          companyId:
+            routeJob.companyId ||
+            routeJob.post?.user_id ||
+            routeJob.user_id ||
+            null,
+        });
         setLoading(false);
         return;
       }
@@ -120,6 +128,43 @@ export default function JobDetailsScreen({ navigation, route }) {
       navigation.navigate('MyApplications');
     } else if (jobData) {
       navigation.navigate('ApplyJob', { jobId: jobData.id, job: jobData.post || jobData });
+    }
+  };
+
+  const handleOneClickApply = async () => {
+    if (hasApplied) {
+      navigation.navigate('MyApplications');
+      return;
+    }
+
+    if (!jobData?.id) {
+      showError('Job information not found');
+      return;
+    }
+
+    try {
+      setIsApplying(true);
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) {
+        showError('Please login to apply');
+        return;
+      }
+
+      const result = await oneClickApplyWithStoredResume(userId, jobData.id);
+      if (result.success) {
+        setHasApplied(true);
+        showSuccess('Application submitted with your saved resume');
+      } else if (result.error?.includes('resume')) {
+        showError(result.error);
+        navigation.navigate('ApplyJob', { jobId: jobData.id, job: jobData.post || jobData });
+      } else {
+        showError(result.error || 'Failed to apply');
+      }
+    } catch (error) {
+      console.error('One-click apply error:', error);
+      showError('Failed to apply');
+    } finally {
+      setIsApplying(false);
     }
   };
 
@@ -393,20 +438,33 @@ export default function JobDetailsScreen({ navigation, route }) {
             styles.applyButton,
             {
               backgroundColor: hasApplied ? themeColors.textTertiary : themeColors.primary,
+              opacity: isApplying ? 0.7 : 1,
             },
           ]}
-          onPress={handleApply}
+          onPress={handleOneClickApply}
           activeOpacity={0.8}
+          disabled={isApplying}
         >
           <MaterialIcons
-            name={hasApplied ? 'check-circle' : 'send'}
+            name={hasApplied ? 'check-circle' : 'flash-on'}
             size={20}
             color={themeColors.textInverse}
           />
           <Text style={[styles.applyButtonText, { color: themeColors.textInverse }]}>
-            {hasApplied ? 'Already Applied' : 'Apply Now'}
+            {hasApplied ? 'Track Application' : isApplying ? 'Applying...' : 'One-Click Apply'}
           </Text>
         </TouchableOpacity>
+        {!hasApplied ? (
+          <TouchableOpacity
+            style={[styles.secondaryApplyButton, { borderColor: themeColors.primary }]}
+            onPress={handleApply}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.secondaryApplyButtonText, { color: themeColors.primary }]}>
+              Customize Application
+            </Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     </SafeAreaView>
   );
@@ -557,6 +615,18 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     borderRadius: 12,
     gap: 8,
+  },
+  secondaryApplyButton: {
+    marginTop: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  secondaryApplyButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
   },
   applyButtonText: {
     fontSize: 16,

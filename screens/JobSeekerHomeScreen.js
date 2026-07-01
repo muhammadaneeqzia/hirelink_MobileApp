@@ -17,6 +17,7 @@ import { useToast } from '../context/ToastContext';
 import { getUserProfile } from '../lib/users/users';
 import { getPosts } from '../lib/users/posts';
 import { getUserApplications } from '../lib/users/applications';
+import { getSeekerInsights } from '../lib/users/insights';
 import { getSavedJobsCount } from '../lib/users/savedJobs';
 import { getUserSkills } from '../lib/users/skills';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -45,6 +46,10 @@ export default function JobSeekerHomeScreen({ navigation }) {
   const [stats, setStats] = useState({
     applications: 0,
     savedJobs: 0,
+  });
+  const [insights, setInsights] = useState({
+    applicationsThisMonth: 0,
+    profileViewsThisWeek: 0,
   });
 
   // Load data on mount
@@ -152,6 +157,11 @@ export default function JobSeekerHomeScreen({ navigation }) {
           savedJobs: savedJobsResult.count,
         }));
       }
+
+      const insightsResult = await getSeekerInsights(userId);
+      if (insightsResult.success && insightsResult.insights) {
+        setInsights(insightsResult.insights);
+      }
     } catch (error) {
       console.error('Load data error:', error);
       showError('Failed to load data');
@@ -210,6 +220,26 @@ export default function JobSeekerHomeScreen({ navigation }) {
             <MaterialIcons name="settings" size={24} color={themeColors.text} />
           </TouchableOpacity>
         </View>
+      </View>
+
+      <View
+        style={[
+          styles.insightsCard,
+          {
+            backgroundColor: themeColors.backgroundSecondary,
+            borderColor: themeColors.border,
+          },
+        ]}
+      >
+        <Text style={[styles.insightsTitle, { color: themeColors.text }]}>
+          Application Insights
+        </Text>
+        <Text style={[styles.insightsText, { color: themeColors.textSecondary }]}>
+          You applied to {insights.applicationsThisMonth} jobs this month.
+        </Text>
+        <Text style={[styles.insightsText, { color: themeColors.textSecondary }]}>
+          Your profile was viewed {insights.profileViewsThisWeek} times this week.
+        </Text>
       </View>
 
       {/* Search Bar */}
@@ -432,6 +462,23 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  insightsCard: {
+    marginHorizontal: 20,
+    marginBottom: 16,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 6,
+  },
+  insightsTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  insightsText: {
+    fontSize: 14,
+    lineHeight: 20,
   },
   searchContainer: {
     paddingHorizontal: 20,

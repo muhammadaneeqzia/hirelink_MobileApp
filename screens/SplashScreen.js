@@ -130,22 +130,54 @@ export default function SplashScreen({ navigation }) {
     // Check for existing session and navigate accordingly
     const checkAndNavigate = async () => {
       try {
-        const sessionResult = await checkSession();
-        
         // Wait for minimum splash duration (2 seconds)
         await new Promise(resolve => setTimeout(resolve, 2000));
         
-        if (sessionResult.success && sessionResult.isAuthenticated) {
-          // User is logged in, navigate to Root (main app)
-          navigation.replace('Root');
-        } else {
-          // No valid session, navigate to onboarding
-          navigation.replace('Onboarding');
+        try {
+          const sessionResult = await checkSession();
+          
+          // Always navigate, even if session check had issues
+          // checkSession always returns success: true to prevent crashes
+          if (sessionResult.success && sessionResult.isAuthenticated) {
+            // User is logged in, navigate to Root (main app)
+            navigation.replace('Root');
+          } else {
+            // No valid session, navigate to onboarding
+            navigation.replace('Onboarding');
+          }
+        } catch (sessionError) {
+          console.error('Session check error:', sessionError);
+          // On error, navigate to onboarding - don't let errors block navigation
+          try {
+            navigation.replace('Onboarding');
+          } catch (navError) {
+            console.error('Navigation failed after session error:', navError);
+            // Last resort - try again after a delay
+            setTimeout(() => {
+              try {
+                navigation.replace('Onboarding');
+              } catch (e) {
+                console.error('Final navigation attempt failed:', e);
+              }
+            }, 500);
+          }
         }
       } catch (error) {
-        console.error('Session check error:', error);
-        // On error, navigate to onboarding
-        navigation.replace('Onboarding');
+        console.error('Navigation error:', error);
+        // On any error, navigate to onboarding - ensure app doesn't hang
+        try {
+          navigation.replace('Onboarding');
+        } catch (navError) {
+          console.error('Navigation failed:', navError);
+          // Last resort - try again after a delay
+          setTimeout(() => {
+            try {
+              navigation.replace('Onboarding');
+            } catch (e) {
+              console.error('Final navigation attempt failed:', e);
+            }
+          }, 500);
+        }
       }
     };
 

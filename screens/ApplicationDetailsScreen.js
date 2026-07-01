@@ -15,7 +15,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { updateApplicationStatus } from '../lib/users/applications';
+import { markApplicationViewed, updateApplicationStatus } from '../lib/users/applications';
+import {
+  APPLICATION_STATUS_FLOW,
+  getApplicationStatusActionLabel,
+  getApplicationStatusColor,
+  getApplicationStatusLabel,
+  getNextApplicationStatuses,
+  normalizeApplicationStatus,
+} from '../lib/users/applicationStatus';
 import { getUserProfile } from '../lib/users/users';
 
 // Helper function to format time
@@ -90,6 +98,19 @@ export default function ApplicationDetailsScreen({ navigation, route }) {
       originalData: app,
     };
   };
+
+  useEffect(() => {
+    if (application?.id) {
+      markApplicationViewed(application.id).then((result) => {
+        if (result.success && result.application) {
+          setCurrentApplication((prev) => ({
+            ...(prev || application),
+            status: result.application.status,
+          }));
+        }
+      });
+    }
+  }, [application?.id]);
 
   // Update current application when route params change
   useEffect(() => {
@@ -255,7 +276,7 @@ John Doe`,
   const handleStatusChange = async (newStatus) => {
     Alert.alert(
       'Change Status',
-      `Are you sure you want to mark this application as ${newStatus}?`,
+      `Are you sure you want to mark this application as ${getApplicationStatusLabel(newStatus)}?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -271,7 +292,7 @@ John Doe`,
                   ...currentApplication,
                   status: newStatus,
                 });
-                showSuccess(`Application status updated to ${newStatus}`);
+                showSuccess(`Application status updated to ${getApplicationStatusLabel(newStatus)}`);
                 
                 // Notify parent screen to refresh if needed
                 navigation.setParams({
@@ -295,20 +316,9 @@ John Doe`,
     );
   };
 
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'pending':
-        return themeColors.accent;
-      case 'reviewed':
-        return themeColors.primary;
-      case 'accepted':
-        return '#4CAF50';
-      case 'rejected':
-        return themeColors.error;
-      default:
-        return themeColors.textTertiary;
-    }
-  };
+  const getStatusColor = (status) => getApplicationStatusColor(status, themeColors);
+  const normalizedStatus = normalizeApplicationStatus(applicationData?.status);
+  const nextStatuses = getNextApplicationStatuses(applicationData?.status);
 
   if (!applicationData) {
     return (
@@ -396,8 +406,7 @@ John Doe`,
                       { color: getStatusColor(applicationData.status) },
                     ]}
                   >
-                    {((applicationData.status || 'pending').charAt(0).toUpperCase() +
-                      (applicationData.status || 'pending').slice(1))}
+                    {getApplicationStatusLabel(applicationData.status)}
                   </Text>
                 </View>
                 <View style={styles.dateInfo}>
@@ -745,114 +754,100 @@ John Doe`,
           </View>
         )}
 
-        {/* Action Buttons */}
-        <View style={styles.actionButtons}>
-          {/* Reviews Button */}
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              {
-                backgroundColor: themeColors.accent,
-                marginBottom: 12,
-              },
-            ]}
-            onPress={() => {
-              // TODO: Navigate to reviews screen or show reviews
-              Alert.alert('Reviews', 'Reviews feature coming soon!');
-            }}
-          >
-            <MaterialIcons name="rate-review" size={20} color={themeColors.textInverse} />
-            <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
-              View Reviews
-            </Text>
-          </TouchableOpacity>
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+            Application Tracking
+          </Text>
+          <View style={styles.statusFlowRow}>
+            {APPLICATION_STATUS_FLOW.map((status) => {
+              const isActive = normalizedStatus === status;
+              const isComplete =
+                APPLICATION_STATUS_FLOW.indexOf(status) <=
+                APPLICATION_STATUS_FLOW.indexOf(normalizedStatus);
 
-          {applicationData.status === 'pending' && (
-            <>
-              <View style={styles.actionButtonRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.actionButton,
-                    {
-                      backgroundColor: themeColors.primary,
-                      flex: 1,
-                      marginRight: 8,
-                    },
-                  ]}
-                  onPress={() => handleStatusChange('reviewed')}
-                  disabled={updating}
-                >
-                  {updating ? (
-                    <ActivityIndicator size="small" color={themeColors.textInverse} />
-                  ) : (
-                    <>
-                      <MaterialIcons
-                        name="check-circle"
-                        size={20}
-                        color={themeColors.textInverse}
-                      />
-                      <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
-                        Mark as Reviewed
-                      </Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.actionButton,
-                    {
-                      backgroundColor: '#4CAF50',
-                      flex: 1,
-                      marginLeft: 8,
-                    },
-                  ]}
-                  onPress={() => handleStatusChange('accepted')}
-                  disabled={updating}
-                >
-                  {updating ? (
-                    <ActivityIndicator size="small" color={themeColors.textInverse} />
-                  ) : (
-                    <>
-                      <MaterialIcons name="done" size={20} color={themeColors.textInverse} />
-                      <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
-                        Accept
-                      </Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-              </View>
-            </>
-          )}
-          {applicationData.status === 'reviewed' && (
+              return (
+                <View key={status} style={styles.statusFlowItem}>
+                  <View
+                    style={[
+                      styles.statusFlowDot,
+                      {
+                        backgroundColor: isComplete
+                          ? getStatusColor(status)
+                          : themeColors.border,
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.statusFlowLabel,
+                      {
+                        color: isActive ? themeColors.text : themeColors.textSecondary,
+                      },
+                    ]}
+                  >
+                    {getApplicationStatusLabel(status)}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.actionButtons}>
+          {nextStatuses
+            .filter((status) => status !== 'rejected')
+            .map((status) => (
+              <TouchableOpacity
+                key={status}
+                style={[
+                  styles.actionButton,
+                  {
+                    backgroundColor:
+                      status === 'shortlisted' ? '#4CAF50' : themeColors.primary,
+                    marginBottom: 12,
+                  },
+                ]}
+                onPress={() => handleStatusChange(status)}
+                disabled={updating}
+              >
+                {updating ? (
+                  <ActivityIndicator size="small" color={themeColors.textInverse} />
+                ) : (
+                  <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
+                    {getApplicationStatusActionLabel(status)}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            ))}
+
+          {['shortlisted', 'viewed', 'interview'].includes(normalizedStatus) ? (
             <TouchableOpacity
               style={[
                 styles.actionButton,
                 {
-                  backgroundColor: '#4CAF50',
+                  backgroundColor: themeColors.accent,
+                  marginBottom: 12,
                 },
               ]}
-              onPress={() => handleStatusChange('accepted')}
-              disabled={updating}
+              onPress={() =>
+                navigation.navigate('ScheduleInterview', {
+                  application: currentApplication || application,
+                })
+              }
             >
-              {updating ? (
-                <ActivityIndicator size="small" color={themeColors.textInverse} />
-              ) : (
-                <>
-                  <MaterialIcons name="done" size={20} color={themeColors.textInverse} />
-                  <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
-                    Accept Application
-                  </Text>
-                </>
-              )}
+              <MaterialIcons name="event" size={20} color={themeColors.textInverse} />
+              <Text style={[styles.actionButtonText, { color: themeColors.textInverse }]}>
+                Schedule Interview
+              </Text>
             </TouchableOpacity>
-          )}
-          {applicationData.status !== 'rejected' && (
+          ) : null}
+
+          {normalizedStatus !== 'rejected' ? (
             <TouchableOpacity
               style={[
                 styles.actionButton,
                 {
                   backgroundColor: themeColors.error,
-                  marginTop: 12,
                 },
               ]}
               onPress={() => handleStatusChange('rejected')}
@@ -869,7 +864,7 @@ John Doe`,
                 </>
               )}
             </TouchableOpacity>
-          )}
+          ) : null}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -1010,6 +1005,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flex: 1,
   },
+  section: {
+    marginHorizontal: 20,
+    marginBottom: 16,
+  },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1019,6 +1018,26 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
+  },
+  statusFlowRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  statusFlowItem: {
+    alignItems: 'center',
+    width: '18%',
+    minWidth: 72,
+  },
+  statusFlowDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginBottom: 6,
+  },
+  statusFlowLabel: {
+    fontSize: 11,
+    textAlign: 'center',
   },
   contactRow: {
     gap: 12,

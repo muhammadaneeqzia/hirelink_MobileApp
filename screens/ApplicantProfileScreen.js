@@ -19,6 +19,8 @@ import { useToast } from '../context/ToastContext';
 import { getUserProfile } from '../lib/users/users';
 import { getUserSkills } from '../lib/users/skills';
 import { getUserApplications } from '../lib/users/applications';
+import { recordProfileView } from '../lib/users/insights';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function ApplicantProfileScreen({ navigation, route }) {
   const { themeColors } = useTheme();
@@ -78,6 +80,9 @@ export default function ApplicantProfileScreen({ navigation, route }) {
         setLoading(false);
         return;
       }
+
+      const viewerId = await AsyncStorage.getItem('userId');
+      await recordProfileView(applicantId, viewerId);
 
       if (!profileResult.user) {
         console.error('❌ [ApplicantProfile] No user data returned');

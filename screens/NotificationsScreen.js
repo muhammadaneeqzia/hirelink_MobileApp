@@ -35,6 +35,8 @@ const NotificationItem = ({ notification, colors, onPress, onDelete }) => {
         return 'message';
       case 'job_update':
         return 'work';
+      case 'interview':
+        return 'event';
       default:
         return 'notifications';
     }
@@ -50,6 +52,8 @@ const NotificationItem = ({ notification, colors, onPress, onDelete }) => {
         return colors.primary;
       case 'job_update':
         return colors.accentSecondary;
+      case 'interview':
+        return colors.primary;
       default:
         return colors.textTertiary;
     }
@@ -231,12 +235,17 @@ export default function NotificationsScreen({ navigation }) {
     }
 
     // Navigate based on notification type
+    if (notification.type === 'application_status' || notification.type === 'interview') {
+      navigation.navigate('MyApplications');
+      return;
+    }
+
     if (notification.related_type === 'application') {
       navigation.navigate('Applications');
     } else if (notification.related_type === 'post') {
       navigation.navigate('MyPosts');
     } else {
-      navigation.navigate('Applications');
+      navigation.navigate('Notifications');
     }
   };
 

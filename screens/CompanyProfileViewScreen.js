@@ -1,67 +1,181 @@
 // CompanyProfileViewScreen.js - View company profile from job details
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Platform,
   Image,
   Linking,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import { getUserProfile } from '../lib/users/users';
+import { getPosts } from '../lib/users/posts';
+
+const normalizeWebsiteUrl = (website) => {
+  if (!website) {
+    return null;
+  }
+
+  const trimmedWebsite = website.trim();
+  if (!trimmedWebsite) {
+    return null;
+  }
+
+  if (/^https?:\/\//i.test(trimmedWebsite)) {
+    return trimmedWebsite;
+  }
+
+  return `https://${trimmedWebsite}`;
+};
 
 export default function CompanyProfileViewScreen({ navigation, route }) {
   const { themeColors } = useTheme();
+  const { showError } = useToast();
   const { companyId } = route.params || {};
-
-  // Mock company data
-  const companyData = {
-    id: companyId || '1',
-    name: 'Tech Corp',
-    industry: 'Technology',
-    size: '201-500 employees',
-    location: 'New York, NY',
-    website: 'https://www.techcorp.com',
-    founded: '2015',
-    description: `Tech Corp is a leading technology company specializing in innovative software solutions. We are committed to building products that make a difference in people's lives.
-
-Our mission is to empower businesses and individuals through cutting-edge technology. We value innovation, collaboration, and excellence in everything we do.
-
-We offer a dynamic work environment with opportunities for growth and professional development. Join us in shaping the future of technology.`,
-    logo: null,
-    coverImage: null,
-    employees: '250+',
-    jobsPosted: 12,
-    rating: 4.5,
-    reviews: 128,
-  };
-
+  const [loading, setLoading] = useState(true);
+  const [companyData, setCompanyData] = useState(null);
   const [isFollowing, setIsFollowing] = useState(false);
+
+  const loadCompanyProfile = useCallback(async () => {
+    if (!companyId) {
+      setCompanyData(null);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      const [profileResult, postsResult] = await Promise.all([
+        getUserProfile(companyId),
+        getPosts(companyId, 'job', null),
+      ]);
+
+      if (!profileResult.success || !profileResult.user) {
+        showError(profileResult.error || 'Company profile not found');
+        setCompanyData(null);
+        return;
+      }
+
+      const profile = profileResult.user;
+      const activeJobs = (postsResult.posts || []).filter(
+        (post) => !post.status || post.status === 'active'
+      );
+
+      setCompanyData({
+        id: profile.id,
+        name: profile.full_name || 'Company',
+        industry: profile.industry || 'Industry not specified',
+        size: profile.company_size || null,
+        location: profile.location || null,
+        website: profile.website || null,
+        founded: profile.founded || null,
+        description: profile.about || 'No company description available yet.',
+        logo: profile.profileImg_Url || null,
+        coverImage: profile.bannerImg_Url || null,
+        jobsPosted: activeJobs.length,
+      });
+    } catch (error) {
+      console.error('Load company profile error:', error);
+      showError('Failed to load company profile');
+      setCompanyData(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId, showError]);
+
+  useEffect(() => {
+    loadCompanyProfile();
+  }, [loadCompanyProfile]);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadCompanyProfile();
+    });
+
+    return unsubscribe;
+  }, [navigation, loadCompanyProfile]);
 
   const handleFollow = () => {
     setIsFollowing(!isFollowing);
   };
 
   const handleViewJobs = () => {
-    navigation.navigate('Jobs', { companyId: companyData.id });
+    if (!companyData?.id) {
+      return;
+    }
+
+    navigation.navigate('Root', {
+      screen: 'Jobs',
+      params: {
+        companyId: companyData.id,
+        companyName: companyData.name,
+      },
+    });
   };
 
   const handleWebsite = () => {
-    if (companyData.website) {
-      Linking.openURL(companyData.website);
+    const websiteUrl = normalizeWebsiteUrl(companyData?.website);
+    if (!websiteUrl) {
+      return;
     }
+
+    Linking.openURL(websiteUrl).catch(() => {
+      showError('Unable to open website');
+    });
   };
+
+  if (loading) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={themeColors.primary} />
+          <Text style={[styles.loadingText, { color: themeColors.textSecondary }]}>
+            Loading company profile...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!companyData) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: themeColors.background }]}
+        edges={['top']}
+      >
+        <View style={styles.header}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => navigation.goBack()}
+          >
+            <MaterialIcons name="arrow-back" size={24} color={themeColors.text} />
+          </TouchableOpacity>
+        </View>
+        <View style={styles.emptyContainer}>
+          <MaterialIcons name="business" size={64} color={themeColors.textTertiary} />
+          <Text style={[styles.emptyText, { color: themeColors.textSecondary }]}>
+            Company profile not found
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: themeColors.background }]}
       edges={['top']}
     >
-      {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.backButton}
@@ -82,7 +196,6 @@ We offer a dynamic work environment with opportunities for growth and profession
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Cover Image */}
         <View style={styles.coverContainer}>
           {companyData.coverImage ? (
             <Image source={{ uri: companyData.coverImage }} style={styles.coverImage} />
@@ -98,7 +211,6 @@ We offer a dynamic work environment with opportunities for growth and profession
           )}
         </View>
 
-        {/* Company Header */}
         <View style={styles.companyHeader}>
           <View style={styles.logoContainer}>
             {companyData.logo ? (
@@ -111,7 +223,7 @@ We offer a dynamic work environment with opportunities for growth and profession
                 ]}
               >
                 <Text style={[styles.logoText, { color: themeColors.textInverse }]}>
-                  {companyData.name.charAt(0)}
+                  {companyData.name.charAt(0).toUpperCase()}
                 </Text>
               </View>
             )}
@@ -124,29 +236,23 @@ We offer a dynamic work environment with opportunities for growth and profession
             {companyData.industry}
           </Text>
 
-          {/* Company Stats */}
           <View style={styles.statsContainer}>
-            <View style={styles.statItem}>
-              <MaterialIcons name="people" size={20} color={themeColors.textSecondary} />
-              <Text style={[styles.statText, { color: themeColors.text }]}>
-                {companyData.size}
-              </Text>
-            </View>
+            {companyData.size ? (
+              <View style={styles.statItem}>
+                <MaterialIcons name="people" size={20} color={themeColors.textSecondary} />
+                <Text style={[styles.statText, { color: themeColors.text }]}>
+                  {companyData.size}
+                </Text>
+              </View>
+            ) : null}
             <View style={styles.statItem}>
               <MaterialIcons name="work" size={20} color={themeColors.textSecondary} />
               <Text style={[styles.statText, { color: themeColors.text }]}>
-                {companyData.jobsPosted} jobs
-              </Text>
-            </View>
-            <View style={styles.statItem}>
-              <MaterialIcons name="star" size={20} color={themeColors.accent} />
-              <Text style={[styles.statText, { color: themeColors.text }]}>
-                {companyData.rating} ({companyData.reviews})
+                {companyData.jobsPosted} {companyData.jobsPosted === 1 ? 'job' : 'jobs'}
               </Text>
             </View>
           </View>
 
-          {/* Action Buttons */}
           <View style={styles.actionButtons}>
             <TouchableOpacity
               style={[styles.primaryButton, { backgroundColor: themeColors.primary }]}
@@ -176,7 +282,6 @@ We offer a dynamic work environment with opportunities for growth and profession
           </View>
         </View>
 
-        {/* Company Details */}
         <View
           style={[
             styles.detailsCard,
@@ -186,29 +291,32 @@ We offer a dynamic work environment with opportunities for growth and profession
             },
           ]}
         >
-          <View style={styles.detailRow}>
-            <MaterialIcons name="location-on" size={20} color={themeColors.textSecondary} />
-            <Text style={[styles.detailText, { color: themeColors.text }]}>
-              {companyData.location}
-            </Text>
-          </View>
-          <View style={styles.detailRow}>
-            <MaterialIcons name="calendar-today" size={20} color={themeColors.textSecondary} />
-            <Text style={[styles.detailText, { color: themeColors.text }]}>
-              Founded {companyData.founded}
-            </Text>
-          </View>
-          {companyData.website && (
+          {companyData.location ? (
+            <View style={styles.detailRow}>
+              <MaterialIcons name="location-on" size={20} color={themeColors.textSecondary} />
+              <Text style={[styles.detailText, { color: themeColors.text }]}>
+                {companyData.location}
+              </Text>
+            </View>
+          ) : null}
+          {companyData.founded ? (
+            <View style={styles.detailRow}>
+              <MaterialIcons name="calendar-today" size={20} color={themeColors.textSecondary} />
+              <Text style={[styles.detailText, { color: themeColors.text }]}>
+                Founded {companyData.founded}
+              </Text>
+            </View>
+          ) : null}
+          {companyData.website ? (
             <TouchableOpacity style={styles.detailRow} onPress={handleWebsite}>
               <MaterialIcons name="language" size={20} color={themeColors.primary} />
               <Text style={[styles.detailText, { color: themeColors.primary }]}>
                 {companyData.website}
               </Text>
             </TouchableOpacity>
-          )}
+          ) : null}
         </View>
 
-        {/* Description */}
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: themeColors.text }]}>About</Text>
           <Text style={[styles.descriptionText, { color: themeColors.text }]}>
@@ -243,6 +351,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: 'rgba(255,255,255,0.9)',
     borderRadius: 20,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+  },
+  emptyContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  emptyText: {
+    marginTop: 12,
+    fontSize: 16,
+    textAlign: 'center',
   },
   scrollContent: {
     paddingBottom: 40,
@@ -294,13 +423,17 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: 'bold',
     marginBottom: 4,
+    textAlign: 'center',
   },
   companyIndustry: {
     fontSize: 16,
     marginBottom: 16,
+    textAlign: 'center',
   },
   statsContainer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
     gap: 24,
     marginBottom: 20,
   },

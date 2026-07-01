@@ -15,6 +15,12 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getUserApplications } from '../lib/users/applications';
+import {
+  getApplicationStatusColor,
+  getApplicationStatusFilterOptions,
+  getApplicationStatusLabel,
+  normalizeApplicationStatus,
+} from '../lib/users/applicationStatus';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Helper function to format time
@@ -34,35 +40,8 @@ const formatTime = (dateString) => {
 
 // Application Card Component
 const ApplicationCard = ({ application, onPress, colors }) => {
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'pending':
-        return colors.accent;
-      case 'reviewed':
-        return colors.primary;
-      case 'accepted':
-        return '#4CAF50';
-      case 'rejected':
-        return colors.error;
-      default:
-        return colors.textTertiary;
-    }
-  };
-
-  const getStatusText = (status) => {
-    switch (status) {
-      case 'pending':
-        return 'Pending';
-      case 'reviewed':
-        return 'Under Review';
-      case 'accepted':
-        return 'Accepted';
-      case 'rejected':
-        return 'Rejected';
-      default:
-        return status;
-    }
-  };
+  const getStatusColor = (status) => getApplicationStatusColor(status, colors);
+  const getStatusText = (status) => getApplicationStatusLabel(status);
 
   return (
     <TouchableOpacity
@@ -119,7 +98,7 @@ const ApplicationCard = ({ application, onPress, colors }) => {
         )}
       </View>
 
-      {application.status === 'accepted' && (
+      {normalizeApplicationStatus(application.status) === 'shortlisted' && (
         <View
           style={[
             styles.messageContainer,
@@ -133,7 +112,7 @@ const ApplicationCard = ({ application, onPress, colors }) => {
         </View>
       )}
 
-      {application.status === 'rejected' && (
+      {normalizeApplicationStatus(application.status) === 'rejected' && (
         <View
           style={[
             styles.messageContainer,
@@ -237,13 +216,7 @@ export default function MyApplicationsScreen({ navigation }) {
     });
   };
 
-  const filterOptions = [
-    { key: 'all', label: 'All' },
-    { key: 'pending', label: 'Pending' },
-    { key: 'reviewed', label: 'Under Review' },
-    { key: 'accepted', label: 'Accepted' },
-    { key: 'rejected', label: 'Rejected' },
-  ];
+  const filterOptions = getApplicationStatusFilterOptions();
 
   return (
     <SafeAreaView

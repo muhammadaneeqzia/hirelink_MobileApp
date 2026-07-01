@@ -17,6 +17,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getUserProfile, signOutUser } from '../lib/users/users';
+import { getCompanyApplications } from '../lib/users/applications';
+import { navigateToLoginAfterLogout } from '../lib/navigation/authNavigation';
 import { getPosts } from '../lib/users/posts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -121,30 +123,35 @@ export default function CompanyProfileScreen({ navigation }) {
         return;
       }
 
-      const result = await getUserProfile(userId);
-      if (result.success && result.user) {
+      const [profileResult, postsResult, applicationsResult] = await Promise.all([
+        getUserProfile(userId),
+        getPosts(userId, 'job', null),
+        getCompanyApplications(userId),
+      ]);
+
+      if (profileResult.success && profileResult.user) {
         const companyDataObj = {
-          name: result.user.full_name || '',
-          email: result.user.email || '',
-          about: result.user.about || '',
-          logo: result.user.profileImg_Url,
-          bannerImage: result.user.bannerImg_Url,
-          phone: result.user.phone || '',
-          location: result.user.location || '',
-          website: result.user.website || '',
-          industry: result.user.industry || '',
-          size: result.user.company_size || '',
-          founded: result.user.founded || '',
+          name: profileResult.user.full_name || '',
+          email: profileResult.user.email || '',
+          about: profileResult.user.about || '',
+          logo: profileResult.user.profileImg_Url,
+          bannerImage: profileResult.user.bannerImg_Url,
+          phone: profileResult.user.phone || '',
+          location: profileResult.user.location || '',
+          website: profileResult.user.website || '',
+          industry: profileResult.user.industry || '',
+          size: profileResult.user.company_size || '',
+          founded: profileResult.user.founded || '',
         };
         setCompanyData(companyDataObj);
 
-        // Load company stats
-        const postsResult = await getPosts(userId, 'job', null);
         if (postsResult.success && postsResult.posts) {
           const activeJobs = postsResult.posts.length;
-          const totalApplications = postsResult.posts.reduce((sum, post) => sum + (post.comments_count || 0), 0);
+          const totalApplications = applicationsResult.success && applicationsResult.applications
+            ? applicationsResult.applications.length
+            : 0;
           const totalViews = postsResult.posts.reduce((sum, post) => sum + (post.views || 0), 0);
-          
+
           setStats({
             activeJobs,
             applications: totalApplications,
@@ -233,10 +240,7 @@ export default function CompanyProfileScreen({ navigation }) {
             const result = await signOutUser();
             if (result.success) {
               showSuccess('Logged out successfully');
-              navigation.reset({
-                index: 0,
-                routes: [{ name: 'Login' }],
-              });
+              navigateToLoginAfterLogout(navigation);
             } else {
               showError(result.error);
             }

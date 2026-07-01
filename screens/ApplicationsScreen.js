@@ -15,6 +15,11 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getCompanyApplications } from '../lib/users/applications';
+import {
+  getApplicationStatusColor,
+  getApplicationStatusFilterOptions,
+  getApplicationStatusLabel,
+} from '../lib/users/applicationStatus';
 import { markAllNotificationsAsRead } from '../lib/users/notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -36,35 +41,8 @@ const formatTime = (dateString) => {
 const ApplicationCard = ({ application, onPress, colors }) => {
   const applicant = application.applicants || {};
   const jobPost = application.posts || {};
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'pending':
-        return colors.accent;
-      case 'reviewed':
-        return colors.primary;
-      case 'accepted':
-        return '#4CAF50';
-      case 'rejected':
-        return colors.error;
-      default:
-        return colors.textTertiary;
-    }
-  };
-
-  const getStatusText = (status) => {
-    switch (status) {
-      case 'pending':
-        return 'Pending';
-      case 'reviewed':
-        return 'Reviewed';
-      case 'accepted':
-        return 'Accepted';
-      case 'rejected':
-        return 'Rejected';
-      default:
-        return status;
-    }
-  };
+  const getStatusColor = (status) => getApplicationStatusColor(status, colors);
+  const getStatusText = (status) => getApplicationStatusLabel(status);
 
   return (
     <TouchableOpacity
@@ -235,13 +213,7 @@ export default function ApplicationsScreen({ navigation }) {
     navigation.navigate('ApplicationDetails', { application });
   };
 
-  const filterButtons = [
-    { key: 'all', label: 'All' },
-    { key: 'pending', label: 'Pending' },
-    { key: 'reviewed', label: 'Reviewed' },
-    { key: 'accepted', label: 'Accepted' },
-    { key: 'rejected', label: 'Rejected' },
-  ];
+  const filterButtons = getApplicationStatusFilterOptions();
 
   return (
     <SafeAreaView

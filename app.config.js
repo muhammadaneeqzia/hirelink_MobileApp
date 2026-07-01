@@ -1,4 +1,10 @@
-require('dotenv').config();
+// Try to load dotenv, but don't fail if .env doesn't exist (for EAS builds)
+try {
+  require('dotenv').config();
+} catch (error) {
+  // dotenv not available or .env file missing - this is OK for EAS builds
+  console.warn('dotenv not available, using environment variables from EAS');
+}
 
 module.exports = {
   expo: {
@@ -8,7 +14,8 @@ module.exports = {
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
-    newArchEnabled: true,
+    // Disable new architecture for stability - can be enabled later if needed
+    newArchEnabled: false,
     splash: {
       image: './assets/splash-icon.png',
       resizeMode: 'contain',
@@ -22,6 +29,7 @@ module.exports = {
       },
     },
     android: {
+      package: 'com.aneeq547.hirelink',
       adaptiveIcon: {
         foregroundImage: './assets/adaptive-icon.png',
         backgroundColor: '#ffffff',
@@ -34,6 +42,7 @@ module.exports = {
       ],
     },
     plugins: [
+      'expo-font',
       [
         'expo-image-picker',
         {
@@ -46,8 +55,13 @@ module.exports = {
       favicon: './assets/favicon.png',
     },
     extra: {
-      supabaseUrl: process.env.SUPABASE_URL,
-      supabaseAnonKey: process.env.SUPABASE_ANON_KEY,
+      eas: {
+        projectId: '33cab659-4aa2-4514-a079-3fe7482c176a',
+      },
+      // Use environment variables - will be set via EAS secrets for builds
+      // Fallback to empty string to prevent undefined errors
+      supabaseUrl: process.env.SUPABASE_URL || '',
+      supabaseAnonKey: process.env.SUPABASE_ANON_KEY || '',
     },
   },
 };

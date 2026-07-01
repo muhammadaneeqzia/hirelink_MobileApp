@@ -16,6 +16,13 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getUserApplications } from '../lib/users/applications';
+import { getInterviewByApplication } from '../lib/users/interviews';
+import {
+  APPLICATION_STATUS_FLOW,
+  getApplicationStatusColor,
+  getApplicationStatusLabel,
+  normalizeApplicationStatus,
+} from '../lib/users/applicationStatus';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Helper function to format time
@@ -39,6 +46,7 @@ export default function MyApplicationDetailsScreen({ navigation, route }) {
   const { applicationId, application: routeApplication } = route.params || {};
   const [loading, setLoading] = useState(true);
   const [applicationData, setApplicationData] = useState(null);
+  const [interview, setInterview] = useState(null);
 
   // Load application data on mount
   useEffect(() => {
@@ -77,13 +85,18 @@ export default function MyApplicationDetailsScreen({ navigation, route }) {
               jobTitle: post?.job_title || post?.title || 'Job Title',
               company: post?.users?.full_name || 'Company',
               location: post?.job_location || 'Location not specified',
-              status: app.status || 'pending',
+              status: app.status || 'submitted',
               appliedDate: formatTime(app.created_at),
               coverLetter: app.cover_letter || '',
               resumeUrl: app.resume_url,
               experience: app.experience,
               application: app,
             });
+
+            const interviewResult = await getInterviewByApplication(app.id);
+            if (interviewResult.success) {
+              setInterview(interviewResult.interview);
+            }
           } else {
             showError('Application not found');
           }
@@ -171,35 +184,9 @@ John Doe`,
     );
   }
 
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'pending':
-        return themeColors.accent;
-      case 'reviewed':
-        return themeColors.primary;
-      case 'accepted':
-        return '#4CAF50';
-      case 'rejected':
-        return themeColors.error;
-      default:
-        return themeColors.textTertiary;
-    }
-  };
-
-  const getStatusText = (status) => {
-    switch (status) {
-      case 'pending':
-        return 'Pending Review';
-      case 'reviewed':
-        return 'Under Review';
-      case 'accepted':
-        return 'Accepted';
-      case 'rejected':
-        return 'Rejected';
-      default:
-        return status;
-    }
-  };
+  const getStatusColor = (status) => getApplicationStatusColor(status, themeColors);
+  const getStatusText = (status) => getApplicationStatusLabel(status);
+  const normalizedStatus = normalizeApplicationStatus(applicationData.status);
 
   const handleViewJob = () => {
     if (applicationData.jobPostId) {
@@ -277,6 +264,68 @@ John Doe`,
             </Text>
           </View>
         </View>
+
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+            Application Tracking
+          </Text>
+          <View style={styles.trackingRow}>
+            {APPLICATION_STATUS_FLOW.map((status) => {
+              const isComplete =
+                APPLICATION_STATUS_FLOW.indexOf(status) <=
+                APPLICATION_STATUS_FLOW.indexOf(normalizedStatus);
+
+              return (
+                <View key={status} style={styles.trackingItem}>
+                  <View
+                    style={[
+                      styles.trackingDot,
+                      {
+                        backgroundColor: isComplete
+                          ? getStatusColor(status)
+                          : themeColors.border,
+                      },
+                    ]}
+                  />
+                  <Text style={[styles.trackingLabel, { color: themeColors.textSecondary }]}>
+                    {getApplicationStatusLabel(status)}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+
+        {interview ? (
+          <View
+            style={[
+              styles.interviewCard,
+              {
+                backgroundColor: themeColors.backgroundSecondary,
+                borderColor: themeColors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+              Interview Scheduled
+            </Text>
+            <Text style={[styles.interviewText, { color: themeColors.textSecondary }]}>
+              {new Date(interview.scheduled_at).toLocaleString()}
+            </Text>
+            {interview.location ? (
+              <Text style={[styles.interviewText, { color: themeColors.textSecondary }]}>
+                Location: {interview.location}
+              </Text>
+            ) : null}
+            {interview.meeting_link ? (
+              <TouchableOpacity onPress={() => Linking.openURL(interview.meeting_link)}>
+                <Text style={[styles.interviewLink, { color: themeColors.primary }]}>
+                  Open meeting link
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
 
         {/* Job Info */}
         <View
@@ -438,7 +487,7 @@ John Doe`,
         )}
 
         {/* Status Messages */}
-        {applicationData.status === 'accepted' && (
+        {normalizedStatus === 'shortlisted' && (
           <View
             style={[
               styles.messageCard,
@@ -457,7 +506,7 @@ John Doe`,
           </View>
         )}
 
-        {applicationData.status === 'rejected' && (
+        {normalizedStatus === 'rejected' && (
           <View
             style={[
               styles.messageCard,
@@ -533,6 +582,51 @@ const styles = StyleSheet.create({
   },
   appliedDate: {
     fontSize: 12,
+  },
+  section: {
+    marginHorizontal: 20,
+    marginBottom: 16,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  trackingRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  trackingItem: {
+    alignItems: 'center',
+    width: '18%',
+    minWidth: 72,
+  },
+  trackingDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginBottom: 6,
+  },
+  trackingLabel: {
+    fontSize: 11,
+    textAlign: 'center',
+  },
+  interviewCard: {
+    marginHorizontal: 20,
+    marginBottom: 16,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 8,
+  },
+  interviewText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  interviewLink: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   card: {
     marginHorizontal: 20,

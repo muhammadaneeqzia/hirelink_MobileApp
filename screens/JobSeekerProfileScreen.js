@@ -17,7 +17,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { getCurrentUser, getUserProfile } from '../lib/users/users';
+import { getCurrentUser, getUserProfile, signOutUser } from '../lib/users/users';
+import { navigateToLoginAfterLogout } from '../lib/navigation/authNavigation';
 import { getUserSkills, addUserSkill, removeUserSkill } from '../lib/users/skills';
 import { getPosts, createPost, deletePost } from '../lib/users/posts';
 import { calculateJobSeekerProgress, getProgressColor, getProgressMessage } from '../lib/utils/profileProgress';
@@ -434,6 +435,32 @@ export default function JobSeekerProfileScreen({ navigation }) {
     navigation.navigate('EditProfile', { userData });
   };
 
+  const handleLogout = () => {
+    Alert.alert(
+      'Logout',
+      'Are you sure you want to logout?',
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Logout',
+          style: 'destructive',
+          onPress: async () => {
+            const result = await signOutUser();
+            if (result.success) {
+              showSuccess('Logged out successfully');
+              navigateToLoginAfterLogout(navigation);
+            } else {
+              showError(result.error || 'Failed to logout');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   if (loading) {
     return (
       <SafeAreaView
@@ -772,6 +799,18 @@ export default function JobSeekerProfileScreen({ navigation }) {
           </View>
         </View>
 
+        <TouchableOpacity
+          style={[styles.logoutButton, { backgroundColor: themeColors.error + '20' }]}
+          onPress={handleLogout}
+          activeOpacity={0.8}
+        >
+          <MaterialIcons name="logout" size={20} color={themeColors.error} />
+          <Text style={[styles.logoutButtonText, { color: themeColors.error }]}>
+            Logout
+          </Text>
+        </TouchableOpacity>
+
+        <View style={styles.bottomSpacer} />
       </ScrollView>
 
       {/* Add Skill Modal */}
@@ -1428,5 +1467,22 @@ const styles = StyleSheet.create({
   },
   settingsSubtitle: {
     fontSize: 12,
+  },
+  logoutButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginHorizontal: 20,
+    marginTop: 24,
+    paddingVertical: 14,
+    borderRadius: 12,
+    gap: 8,
+  },
+  logoutButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  bottomSpacer: {
+    height: 24,
   },
 });

@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { navigateToLoginAfterLogout } from '../lib/navigation/authNavigation';
 
 // Setting Item Component
 const SettingItem = ({
@@ -117,10 +118,7 @@ export default function SettingsScreen({ navigation }) {
             const { signOutUser } = await import('../lib/users/users');
             const result = await signOutUser();
             if (result.success) {
-              navigation.reset({
-                index: 0,
-                routes: [{ name: 'Login' }],
-              });
+              navigateToLoginAfterLogout(navigation);
             } else {
               Alert.alert('Error', result.error || 'Failed to logout');
             }

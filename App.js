@@ -23,6 +23,7 @@ import PostScreen from './screens/PostScreen';
 import MyPostsScreen from './screens/MyPostsScreen';
 import ApplicationsScreen from './screens/ApplicationsScreen';
 import ApplicationDetailsScreen from './screens/ApplicationDetailsScreen';
+import ScheduleInterviewScreen from './screens/ScheduleInterviewScreen';
 import ApplicantProfileScreen from './screens/ApplicantProfileScreen';
 import ManageJobsScreen from './screens/ManageJobsScreen';
 import CompanyProfileScreen from './screens/CompanyProfileScreen';
@@ -49,6 +50,7 @@ import TermsConditionsScreen from './screens/TermsConditionsScreen';
 import AboutScreen from './screens/AboutScreen';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
+import ErrorBoundary from './components/ErrorBoundary';
 
 // Improve native performance for screens
 enableScreens();
@@ -439,6 +441,13 @@ function AppNavigator() {
             headerShown: false,
           }}
         />
+        <Stack.Screen
+          name="ScheduleInterview"
+          component={ScheduleInterviewScreen}
+          options={{
+            headerShown: false,
+          }}
+        />
         {/* Applicant Profile screen */}
         <Stack.Screen 
           name="ApplicantProfile" 
@@ -621,15 +630,32 @@ function AppNavigator() {
 }
 
 export default function App() {
-  return (
-    <SafeAreaProvider>
-      <ThemeProvider>
-        <ToastProvider>
-          <AppNavigator />
-        </ToastProvider>
-      </ThemeProvider>
-    </SafeAreaProvider>
-  );
+  try {
+    return (
+      <ErrorBoundary>
+        <SafeAreaProvider>
+          <ThemeProvider>
+            <ToastProvider>
+              <AppNavigator />
+            </ToastProvider>
+          </ThemeProvider>
+        </SafeAreaProvider>
+      </ErrorBoundary>
+    );
+  } catch (error) {
+    console.error('App initialization error:', error);
+    // Return a minimal fallback UI
+    return (
+      <ErrorBoundary>
+        <SafeAreaProvider>
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#FFFFFF' }}>
+            <Text style={{ fontSize: 18, color: '#1F2937' }}>App initialization failed</Text>
+            <Text style={{ fontSize: 14, color: '#6B7280', marginTop: 10 }}>Please restart the app</Text>
+          </View>
+        </SafeAreaProvider>
+      </ErrorBoundary>
+    );
+  }
 }
 
 const styles = StyleSheet.create({

@@ -16,7 +16,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getPosts } from '../lib/users/posts';
-import { getUserApplications, checkApplicationExists } from '../lib/users/applications';
+import { getUserApplications, checkApplicationExists, oneClickApplyWithStoredResume } from '../lib/users/applications';
 import { checkJobSaved, saveJob, unsaveJob } from '../lib/users/savedJobs';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -141,30 +141,38 @@ const JobCard = ({ job, onPress, onSave, onApply, colors }) => {
 
 export default function JobsScreen({ navigation, route }) {
   const { themeColors } = useTheme();
-  const { showError } = useToast();
+  const { showError, showSuccess } = useToast();
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState(route?.params?.searchQuery || '');
+  const [filterCompanyId, setFilterCompanyId] = useState(route?.params?.companyId || null);
+  const [filterCompanyName, setFilterCompanyName] = useState(route?.params?.companyName || '');
   const [filter, setFilter] = useState('all'); // 'all', 'full-time', 'part-time', 'remote'
   const [jobs, setJobs] = useState([]);
   const [userApplications, setUserApplications] = useState([]);
 
-  // Load jobs on mount
-  useEffect(() => {
-    // Set search query from route params if available
+  const syncRouteFilters = () => {
     if (route?.params?.searchQuery) {
       setSearchQuery(route.params.searchQuery);
     }
+    setFilterCompanyId(route?.params?.companyId || null);
+    setFilterCompanyName(route?.params?.companyName || '');
+  };
+
+  // Load jobs on mount
+  useEffect(() => {
+    syncRouteFilters();
     loadJobs();
   }, []);
 
   // Reload when screen comes into focus
   useEffect(() => {
     const unsubscribe = navigation.addListener('focus', () => {
+      syncRouteFilters();
       loadJobs();
     });
     return unsubscribe;
-  }, [navigation]);
+  }, [navigation, route?.params?.companyId, route?.params?.companyName, route?.params?.searchQuery]);
 
   // Reload when filter changes
   useEffect(() => {
@@ -204,8 +212,10 @@ export default function JobsScreen({ navigation, route }) {
   const loadJobs = async () => {
     try {
       setLoading(true);
-      // Get all job posts
-      const result = await getPosts(null, 'job', null);
+      const activeCompanyId = route?.params?.companyId || filterCompanyId;
+      const result = activeCompanyId
+        ? await getPosts(activeCompanyId, 'job', null)
+        : await getPosts(null, 'job', null);
       
       console.log('JobsScreen - getPosts result:', {
         success: result.success,
@@ -347,11 +357,35 @@ export default function JobsScreen({ navigation, route }) {
     }
   };
 
-  const handleApplyNow = (job) => {
+  const handleApplyNow = async (job) => {
     if (job.hasApplied) {
       navigation.navigate('MyApplications');
-    } else {
-      navigation.navigate('ApplyJob', { jobId: job.id, job: job.post });
+      return;
+    }
+
+    try {
+      const userId = await AsyncStorage.getItem('userId');
+      if (!userId) {
+        showError('Please login to apply');
+        return;
+      }
+
+      const result = await oneClickApplyWithStoredResume(userId, job.id);
+      if (result.success) {
+        showSuccess('Application submitted with your saved resume');
+        await loadJobs();
+        return;
+      }
+
+      if (result.error?.includes('resume')) {
+        navigation.navigate('ApplyJob', { jobId: job.id, job: job.post });
+        return;
+      }
+
+      showError(result.error || 'Failed to apply');
+    } catch (error) {
+      console.error('One-click apply error:', error);
+      showError('Failed to apply');
     }
   };
 

@@ -16,6 +16,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getUserProfile } from '../lib/users/users';
 import { getPosts } from '../lib/users/posts';
+import { getCompanyApplications } from '../lib/users/applications';
 import { getUnreadNotificationsCount, subscribeToUnreadCount } from '../lib/users/notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -165,17 +166,21 @@ export default function CompanyHomeScreen({ navigation }) {
         return;
       }
 
-      // Fetch company profile
-      const profileResult = await getUserProfile(userId);
+      const [profileResult, postsResult, applicationsResult] = await Promise.all([
+        getUserProfile(userId),
+        getPosts(userId, 'job', null),
+        getCompanyApplications(userId),
+      ]);
+
       if (profileResult.success && profileResult.user) {
         setCompanyName(profileResult.user.full_name || 'Company');
       }
 
-      // Fetch posts to calculate stats
-      const postsResult = await getPosts(userId, 'job', null);
       if (postsResult.success && postsResult.posts) {
         const activeJobs = postsResult.posts.length;
-        const totalApplications = postsResult.posts.reduce((sum, post) => sum + (post.comments_count || 0), 0);
+        const totalApplications = applicationsResult.success && applicationsResult.applications
+          ? applicationsResult.applications.length
+          : 0;
         const totalViews = postsResult.posts.reduce((sum, post) => sum + (post.views || 0), 0);
 
         setStats({
@@ -202,7 +207,7 @@ export default function CompanyHomeScreen({ navigation }) {
           recentPosts.unshift({
             id: 'app',
             type: 'application',
-            text: `New application${totalApplications > 1 ? 's' : ''} received`,
+            text: `${totalApplications} application${totalApplications > 1 ? 's' : ''} received`,
             time: 'Recently',
             icon: 'person-add',
             color: themeColors.accent,

@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { navigateToLoginAfterLogout } from '../lib/navigation/authNavigation';
 
 // Profile Menu Item Component
 const ProfileMenuItem = ({ icon, title, subtitle, onPress, rightComponent, colors }) => {
@@ -117,10 +118,7 @@ export default function ProfileScreen({ navigation }) {
             const { signOutUser } = await import('../lib/users/users');
             const result = await signOutUser();
             if (result.success) {
-              navigation.reset({
-                index: 0,
-                routes: [{ name: 'Login' }],
-              });
+              navigateToLoginAfterLogout(navigation);
             } else {
               Alert.alert('Error', result.error || 'Failed to logout');
             }
